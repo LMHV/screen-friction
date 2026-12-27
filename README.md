@@ -1,28 +1,24 @@
 # screen-friction
 
-Pantalla personal de fricción consciente para iOS (inspirada en la estética de **Threshold**), desarrollada en **Astro + TypeScript** desde Linux y compilada a un único archivo offline para **Scriptable** (`dist/screen-friction.js`).
+App nativa personal para iOS (**Swift + SwiftUI + iOS 26 `AppIntents`**) que agrega una pausa consciente de **10 segundos** con estética editorial inspirada en *Threshold* antes de abrir apps distractoras (como Binance), con pases temporales de **5 minutos** almacenados en `UserDefaults` y hápticos nativos.
 
-## Comandos
+Compilada por **$0/año** desde Linux usando runners gratuitos `macos-latest` de GitHub Actions y sideloaded por USB con `iloader` / SideStore.
 
-```bash
-pnpm install      # Instalar dependencias
-pnpm dev          # Preview local en navegador (incluye mock del bridge de Scriptable)
-pnpm test         # Correr suite de tests unitarios (Vitest)
-pnpm typecheck    # Chequeo de tipos (astro check + tsc)
-pnpm build        # Compilar Astro + generar dist/screen-friction.js
-```
+## Cómo funciona
 
-En `pnpm dev` podés probar parámetros directo en la URL del navegador, por ejemplo:
+- **Intercepción sin flash de Shortcuts:** expone `Check Friction` (`.background` + `.foreground(.dynamic)`) y el par atómico `Has Active Pass` (`.background`) + `Open Friction Screen` (`.foreground(.immediate)`) para responder en ~1 ms cuando ya hay un pase activo o abrir directo la pausa cuando venció.
+- **Pausa de 10 s (estética Threshold):** lienzo `#11120E`, tarjeta tipo ticket con muescas y perforación, emblema split-circle animado, contador serif nativo (`New York`), CTA primario *"No entrar"* (minimiza directo al Home Screen) y acción secundaria *"Entrar a \<App\> (5 min) →"* (guarda pase y abre Binance vía Universal Link con fallback a `ScreenFrictionReturn`).
+- **Pantalla Home minimalista:** al abrir la app manualmente muestra los pases activos con cuenta regresiva en vivo, botón **Revocar** y **Probar pausa** (modo preview).
 
-```text
-http://localhost:4321/?app=Binance&hold=3&pass=5
-```
+## Estructura del proyecto
 
-## Estructura
+- `project.yml` — definición XcodeGen para generar `ScreenFriction.xcodeproj` (iOS 26.0, Swift 6.0).
+- `ScreenFriction/Core/` — lógica pura de dominio (`AppNameSanitizer`, `PassStore`, `CountdownModel`, `Haptics`, `AppExitCoordinator`, `FrictionRouter`).
+- `ScreenFriction/Intents/` — `AppIntents` (`CheckFrictionIntent`, `HasActivePassIntent`, `OpenFrictionScreenIntent`, `ScreenFrictionShortcuts`).
+- `ScreenFriction/UI/` — vistas SwiftUI (`Theme`, `ThresholdEmblem`, `TicketCard`, `PauseView`, `HomeView`).
+- `ScreenFrictionTests/` — suite `XCTest` ejecutada en simulador iOS en CI.
+- `.github/workflows/build-ipa.yml` — genera el proyecto con `xcodegen`, corre `xcodebuild test`, compila el `.app` Release sin firma y publica `ScreenFriction.ipa`.
 
-- `src/pages/index.astro` + `src/styles/threshold.css` — Pantalla fullscreen de pausa (10s) con estética carbón oliva, tipografía serif editorial y tarjeta tipo ticket.
-- `src/lib/` — Lógica pura testeada (`pass.ts`, `timer.ts`, `bridge.ts`, `app-controller.ts`).
-- `src/scriptable/wrapper.template.js` — Runtime de Scriptable (`WebView`, `shouldAllowRequest`, pase `yyyyMMddHHmmss` en iCloud y retorno vía `ScreenFrictionReturn`).
-- `scripts/build-scriptable.mjs` — Post-build que inlinea CSS/JS de Astro en un único `dist/screen-friction.js`.
-- `scriptable/updater.js` — Script de actualización en 1 toque para iPhone.
-- [`docs/ios-setup.md`](./docs/ios-setup.md) — Guía paso a paso en español para configurar Scriptable y Atajos en iPhone.
+## Instalación y configuración en iPhone
+
+Ver la guía paso a paso en [docs/ios-setup.md](docs/ios-setup.md).

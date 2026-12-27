@@ -1,110 +1,62 @@
-# Configuración en iPhone (Scriptable + Atajos)
+# Guía de instalación en iPhone (`.ipa` nativo + Shortcuts iOS 27)
 
-Guía paso a paso para conectar `screen-friction` con **Binance** en iOS usando **Scriptable** (100% offline en el uso diario, \$0/año).
-
-> **Requisito previo:** Asegurate de haber hecho `git push` de `main` a `LMHV/screen-friction` (repositorio público) para que `dist/screen-friction.js` esté disponible en GitHub.
+Esta guía instala **ScreenFriction** (app nativa SwiftUI con `AppIntents`) compilada gratis en GitHub Actions (`$0/año`) y firmada con tu cuenta Apple gratuita desde Linux con **`iloader`**.
 
 ---
 
-## Paso 1 — Instalar `screen-friction` en Scriptable (una sola vez)
+## 1. Descargar e instalar `ScreenFriction.ipa`
 
-1. Abrí **Scriptable** en tu iPhone y tocá **`+`** (arriba a la derecha).
-2. Tocá el título arriba y nombralo **`screen-friction-updater`**.
-3. Pegá el contenido de [`scriptable/updater.js`](../scriptable/updater.js).
-4. Tocá **▶** (Play) abajo a la derecha.
-   - Debería aparecer una alerta **"Actualizado — screen-friction.js guardado correctamente"**.
-   - Si volvés a la lista de scripts, vas a ver el nuevo script **`screen-friction`**.
-
-> **Nota:** Asegurate de tener **iCloud Drive** activado para Scriptable (*Ajustes → tu nombre → iCloud → Drive → Scriptable*) para que los pases temporales se compartan con Atajos.
-
----
-
-## Paso 2 — Crear el atajo auxiliar `ScreenFrictionReturn`
-
-Este atajo de 4 bloques permite que los botones **"No entrar"** y **"Entrar a Binance"** te lleven en **1 solo toque** al Home o a Binance sin tener que cerrar Scriptable manualmente.
-
-1. Abrí la app **Atajos** → pestaña **Atajos** → tocá **`+`**.
-2. Renombralo exactamente a **`ScreenFrictionReturn`** *(respetando mayúsculas)*.
-3. Agregá estos bloques:
-   1. **Si**: tocá *Entrada* → elegí **Entrada del atajo** → condición **es** → texto **`enter:Binance`**
-   2. *(Adentro del Si)* **Abrir app** → tocá *App* y elegí **Binance**
-   3. *(Adentro de De lo contrario)* **Ir a la pantalla de inicio**
-   4. **Fin de si**
-4. Tocá **Listo**.
-
-**Prueba rápida:** Abrí **Scriptable** y tocá **`screen-friction`**. Debería mostrarse la pantalla oscura de 10 segundos y, al tocar **"No entrar"**, devolverte a la pantalla de inicio *(probá primero "No entrar" para no crear un pase de 5 minutos antes del Paso 4)*.
+1. Bajá el artefacto **`ScreenFriction-ipa`** desde la última corrida verde en GitHub Actions (pestaña **Actions → Build iOS IPA → Artifacts**), o desde terminal en Linux:
+   ```bash
+   gh run download -R LMHV/screen-friction -n ScreenFriction-ipa -D /tmp/screen-friction-ipa
+   ```
+   Eso deja `/tmp/screen-friction-ipa/ScreenFriction.ipa`.
+2. Conectá el iPhone por USB, abrí **`iloader`** (`~/Applications/iloader-linux-amd64.AppImage`), elegí `/tmp/screen-friction-ipa/ScreenFriction.ipa` e instalalo.
+3. Si es la primera vez que usás esa app/certificado, abrí **ScreenFriction** una vez desde el Home Screen para que iOS registre sus `AppIntents` en Shortcuts.
+   - Al abrirla a mano vas a ver la pantalla minimalista Threshold con **Pases activos** y el botón **Probar pausa** para probar los 10 segundos y los hápticos en el momento.
 
 ---
 
-## Paso 3 — Crear la automatización *"Al abrir Binance"*
+## 2. Configurar el Shortcut de Binance en iOS 27
 
-1. En **Atajos**, andá a la pestaña **Automatización** → tocá **`+`**.
-2. Elegí **App**.
-3. Configurá el disparador así:
-   - **App:** tocá *Elegir* y seleccioná **Binance**.
-   - Marcá **Se abre** *(desmarcá "Se cierra")*.
-   - Elegí **Ejecutar de inmediato**.
-   - Dejá **Notificar al ejecutar** en **Desactivado**.
-4. Tocá **Siguiente** → **Nueva automatización vacía**.
-5. Agregá los bloques en este orden exacto:
+En iOS 27 los disparadores de automatización viven como encabezados arriba de un Shortcut normal.
 
-   1. **Obtener archivo de carpeta**
-      - Tocá *Atajos* (carpeta) → elegí **`iCloud Drive` → `Scriptable`**.
-      - En *Ruta* escribí exactamente: `screen-friction/passes/Binance.txt`
-      - Tocá la flechita **`>`** del bloque y **desactivá** *Error si no se encuentra*.
-   2. **Si** `Archivo` **tiene algún valor**
-      - *(Adentro del Si)* **Obtener texto de la entrada** → entrada: **`Archivo`**
-      - *(Adentro del Si)* **Dar formato a fecha**
-        - Fecha: **Fecha actual**
-        - Tocá **`>`** → *Formato de fecha*: **Personalizado**
-        - *Cadena de formato*: `yyyyMMddHHmmss`
-      - *(Adentro del Si)* **Si**:
-        - Tocá el primer valor → elegí **`Texto`** *(la salida de "Obtener texto de la entrada")* → tocá de nuevo sobre **`Texto`** y cambiá *Tipo* a **Número**.
-        - Condición: **es mayor que**.
-        - Segundo valor: elegí **`Fecha formateada`** *(tocá sobre ella y cambiá Tipo a **Número** si te lo pide)*.
-      - *(Adentro del Si interno)* **Detener este atajo**
-      - **Fin de si** *(del Si interno)*
-   3. **Fin de si** *(del Si externo)*
-   4. **URL**: pegá exactamente:
-      ```text
-      scriptable:///run/screen-friction?app=Binance
-      ```
-   5. **Abrir URL** *(debe tomar automáticamente la URL del bloque anterior)*
-6. Tocá **Listo**.
+1. Abrí **Shortcuts** y editá tu Shortcut disparado por **`When [Binance] is [Opened] >`**:
+   - Verificá que esté en **`Run Immediately`** y **`Notify When Run: OFF`**.
+   - Borrá todas las acciones viejas de Scriptable / lectura de archivos en iCloud.
+
+### Opción 1 (recomendada — 1 sola acción)
+Agregá una única acción de **ScreenFriction**:
+- **`Check Friction`**
+  - `App Name`: `Binance`
+  - `Hold Seconds`: `10`
+  - `Pass Minutes`: `5`
+
+> **Cómo funciona:** si existe un pase de 5 min vigente en `UserDefaults`, `Check Friction` termina en ~1 ms en segundo plano (cero flash, cero cambio de app). Si no hay pase, pasa directo de Binance a la pantalla de pausa de 10 s sin abrir Shortcuts.
+
+### Opción 2 (respaldo 100% sin prompts)
+Si iOS 27 llegara a mostrar un cartel de confirmación al pasar a primer plano con `Check Friction`, reemplazá esa acción por estas 3 líneas (ya incluidas en el mismo `.ipa`, sin recompilar):
+1. **`Has Active Pass`** (`App Name`: `Binance`)
+2. **`If`** `Has Active Pass` **is** `No`:
+   - **`Open Friction Screen`** (`App Name`: `Binance`, `Hold Seconds`: `10`, `Pass Minutes`: `5`)
+3. **`End If`**
 
 ---
 
-## Paso 4 — Probar el flujo completo
+## 3. Volver a la app o al Home Screen
 
-1. Volvé a la pantalla de inicio y tocá **Binance**.
-   - La primera vez iOS puede pedirte confirmación para abrir Scriptable o Atajos: tocá **Permitir siempre**.
-2. **Test de salida rápida (y corridas seguidas):** Tocá **"No entrar"** durante la cuenta regresiva → deberías volver al Home en 1 toque. Volvé a abrir **Binance** inmediatamente para confirmar que Scriptable arranca una pausa nueva limpia desde `10`.
-3. **Test de entrada con pase (5 min):** Esperá los **10 segundos** y tocá **"Entrar a Binance (5 min) →"**.
-   - Debería abrir Binance sin volver a mostrar la pausa.
-   - Si cerrás y volvés a abrir Binance dentro de esos 5 minutos, entra directo sin parpadear.
-   - Pasados los 5 minutos, vuelve a pedirte la pausa de 10 segundos.
+- **Al tocar *"No entrar"*:** ScreenFriction dispara un háptico suave y se minimiza directo al **Home Screen** sin pasar por Shortcuts.
+- **Al tocar *"Entrar a Binance (5 min) →"*:** guarda un pase de 5 minutos en `UserDefaults` y abre **Binance directo vía Universal Link** (`https://app.binance.com/`).
+- **Respaldo para otras apps (`ScreenFrictionReturn`):** si protegés otra app que no esté en la tabla de Universal Links (o si el Universal Link falla), ScreenFriction cae automáticamente en tu Shortcut existente **`ScreenFrictionReturn`** pasándole `enter:<App>`:
+  - `If Shortcut Input is enter:<App>` → `Open <App>`
+  - `Otherwise` → `Go to Home Screen`
 
 ---
 
-## Paso 5 — Cómo actualizar después de editar en Linux
+## 4. Probar el flujo completo
 
-Cada vez que cambies el diseño o la lógica en Linux:
-
-```bash
-pnpm build
-git add -A
-git commit -m "feat: ..."
-git push
-```
-
-En tu iPhone solo abrís **Scriptable** y tocás **`screen-friction-updater`** (▶): en 1 segundo queda actualizada tu copia offline sin volver a tocar Atajos.
-
----
-
-## Cómo agregar otra app más adelante (ej. Instagram)
-
-1. En **`ScreenFrictionReturn`**, agregá una rama **Si** `Entrada del atajo` `es` `enter:Instagram` → **Abrir app Instagram**.
-2. Duplicá la automatización del Paso 3 cambiando `Binance` por `Instagram` en:
-   - el disparador (*Al abrir Instagram*),
-   - la ruta del pase (`screen-friction/passes/Instagram.txt`), y
-   - la URL (`scriptable:///run/screen-friction?app=Instagram`).
+1. Abrí **ScreenFriction** desde el ícono y asegurate de no tener un pase activo para Binance (si hay uno, tocá **Revocar**).
+2. Abrí **Binance** → debería aparecer directo la pantalla de pausa Threshold de 10 segundos sin flash de Shortcuts.
+3. Probá **No entrar** → vuelve al Home Screen al instante.
+4. Volvé a abrir **Binance**, esperá los 10 segundos (vas a sentir un toque háptico al llegar a `00`), y tocá **Entrar a Binance (5 min) →** → entra a Binance sin bucle infinito.
+5. Cerrá y reabrí **Binance** dentro de los 5 minutos → entra directo sin pausa.
