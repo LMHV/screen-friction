@@ -35,28 +35,19 @@ private final class MockHaptics: HapticsFeedback {
 }
 
 final class FrictionRouterTests: XCTestCase {
-    private var suiteName: String!
-    private var defaults: UserDefaults!
-    private var passStore: PassStore!
-
-    override func setUp() {
-        super.setUp()
-        suiteName = "com.lmhv.screenfriction.tests.router.\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suiteName)!
+    private static func makeIsolatedPassStore() -> (store: PassStore, cleanup: () -> Void) {
+        let suiteName = "com.lmhv.screenfriction.tests.router.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
-        passStore = PassStore(defaults: defaults, storageKey: "test.router.passes")
-    }
-
-    override func tearDown() {
-        defaults.removePersistentDomain(forName: suiteName)
-        passStore = nil
-        defaults = nil
-        suiteName = nil
-        super.tearDown()
+        let store = PassStore(defaults: defaults, storageKey: "test.router.passes")
+        return (store, { defaults.removePersistentDomain(forName: suiteName) })
     }
 
     @MainActor
     func testStartPauseSanitizesClampsAndAssignsFreshSessionID() {
+        let (passStore, cleanup) = Self.makeIsolatedPassStore()
+        defer { cleanup() }
+
         let exit = MockExitCoordinator()
         let haptics = MockHaptics()
         let fixedNow = Date(timeIntervalSince1970: 1_700_000_000)
@@ -84,6 +75,9 @@ final class FrictionRouterTests: XCTestCase {
 
     @MainActor
     func testHandleReadyReachedFiresHapticOncePerSession() {
+        let (passStore, cleanup) = Self.makeIsolatedPassStore()
+        defer { cleanup() }
+
         let haptics = MockHaptics()
         let testRouter = FrictionRouter(
             passStore: passStore,
@@ -103,6 +97,9 @@ final class FrictionRouterTests: XCTestCase {
 
     @MainActor
     func testLiveCancelPlaysHapticClearsSessionExitsOnceAndBlocksDoubleTap() {
+        let (passStore, cleanup) = Self.makeIsolatedPassStore()
+        defer { cleanup() }
+
         let exit = MockExitCoordinator()
         let haptics = MockHaptics()
         let router = FrictionRouter(
@@ -124,6 +121,9 @@ final class FrictionRouterTests: XCTestCase {
 
     @MainActor
     func testLiveEnterGrantsPassBumpsRevisionExitsOnceAndBlocksDoubleTap() async {
+        let (passStore, cleanup) = Self.makeIsolatedPassStore()
+        defer { cleanup() }
+
         let fixedNow = Date(timeIntervalSince1970: 1_700_000_000)
         let exit = MockExitCoordinator()
         let haptics = MockHaptics()
@@ -148,6 +148,9 @@ final class FrictionRouterTests: XCTestCase {
 
     @MainActor
     func testPreviewCancelAndEnterNeverPersistPassesOrTriggerSystemExit() async {
+        let (passStore, cleanup) = Self.makeIsolatedPassStore()
+        defer { cleanup() }
+
         let fixedNow = Date(timeIntervalSince1970: 1_700_000_000)
         let exit = MockExitCoordinator()
         let haptics = MockHaptics()
@@ -175,6 +178,9 @@ final class FrictionRouterTests: XCTestCase {
 
     @MainActor
     func testSceneBackgroundClearsActiveSessionAndUnlocksActions() {
+        let (passStore, cleanup) = Self.makeIsolatedPassStore()
+        defer { cleanup() }
+
         let router = FrictionRouter(
             passStore: passStore,
             exitCoordinator: MockExitCoordinator(),
@@ -191,6 +197,9 @@ final class FrictionRouterTests: XCTestCase {
 
     @MainActor
     func testRevokePassRemovesFromStoreAndIncrementsRevision() {
+        let (passStore, cleanup) = Self.makeIsolatedPassStore()
+        defer { cleanup() }
+
         let fixedNow = Date(timeIntervalSince1970: 1_700_000_000)
         passStore.grantPass(for: "Binance", minutes: 5, at: fixedNow)
 
@@ -211,6 +220,9 @@ final class FrictionRouterTests: XCTestCase {
 
     @MainActor
     func testHandleDeepLinkStartsLivePauseAndIgnoresUnrelatedURLs() {
+        let (passStore, cleanup) = Self.makeIsolatedPassStore()
+        defer { cleanup() }
+
         let router = FrictionRouter(
             passStore: passStore,
             exitCoordinator: MockExitCoordinator(),

@@ -80,9 +80,9 @@ final class AppExitCoordinatorTests: XCTestCase {
         let components = URLComponents(url: fallback.url, resolvingAgainstBaseURL: false)
         XCTAssertEqual(components?.scheme, "shortcuts")
         XCTAssertEqual(components?.host, "run-shortcut")
-        XCTAssertEqual(queryValue("name", in: components), "ScreenFrictionReturn")
-        XCTAssertEqual(queryValue("input", in: components), "text")
-        XCTAssertEqual(queryValue("text", in: components), "enter:Binance")
+        XCTAssertEqual(Self.queryValue("name", in: components), "ScreenFrictionReturn")
+        XCTAssertEqual(Self.queryValue("input", in: components), "text")
+        XCTAssertEqual(Self.queryValue("text", in: components), "enter:Binance")
     }
 
     @MainActor
@@ -102,12 +102,12 @@ final class AppExitCoordinatorTests: XCTestCase {
         let components = URLComponents(url: call.url, resolvingAgainstBaseURL: false)
         XCTAssertEqual(components?.scheme, "shortcuts")
         XCTAssertEqual(components?.host, "run-shortcut")
-        XCTAssertEqual(queryValue("name", in: components), "ScreenFrictionReturn")
-        XCTAssertEqual(queryValue("input", in: components), "text")
-        XCTAssertEqual(queryValue("text", in: components), "enter:Tik Tok")
+        XCTAssertEqual(Self.queryValue("name", in: components), "ScreenFrictionReturn")
+        XCTAssertEqual(Self.queryValue("input", in: components), "text")
+        XCTAssertEqual(Self.queryValue("text", in: components), "enter:Tik Tok")
     }
 
-    private func queryValue(_ name: String, in components: URLComponents?) -> String? {
+    private static func queryValue(_ name: String, in components: URLComponents?) -> String? {
         components?.queryItems?.first(where: { $0.name == name })?.value
     }
 }
