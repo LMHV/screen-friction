@@ -1,8 +1,0 @@
-{
-  "extends": "astro/tsconfigs/strict",
-  "compilerOptions": {
-    "types": ["vitest/globals", "node"]
-  },
-  "include": [".astro/types.d.ts", "src/**/*", "tests/**/*"],
-  "exclude": ["dist", "dist-web", "node_modules", "src/scriptable"]
-}

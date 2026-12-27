@@ -1,0 +1,70 @@
+name: ScreenFriction
+options:
+  bundleIdPrefix: com.lmhv
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+
+targets:
+  ScreenFriction:
+    type: application
+    platform: iOS
+    sources:
+      - path: ScreenFriction
+        excludes:
+          - Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lmhv.screenfriction
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+        SWIFT_EMIT_LOC_STRINGS: YES
+    info:
+      path: ScreenFriction/Info.plist
+      properties:
+        CFBundleDisplayName: ScreenFriction
+        UIUserInterfaceStyle: Dark
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        LSApplicationQueriesSchemes:
+          - shortcuts
+        CFBundleURLTypes:
+          - CFBundleURLName: com.lmhv.screenfriction
+            CFBundleURLSchemes:
+              - screenfriction
+
+  ScreenFrictionTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: ScreenFrictionTests
+    dependencies:
+      - target: ScreenFriction
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lmhv.screenfriction.tests
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  ScreenFriction:
+    build:
+      targets:
+        ScreenFriction: all
+        ScreenFrictionTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - ScreenFrictionTests
+    archive:
+      config: Release

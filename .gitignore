@@ -1,6 +1,8 @@
-node_modules/
-dist-web/
-.astro/
+ScreenFriction.xcodeproj/
+ScreenFriction/Info.plist
+build/
+DerivedData/
+*.ipa
 .superpowers/
 .worktrees/
 .DS_Store
