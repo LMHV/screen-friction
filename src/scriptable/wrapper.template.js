@@ -85,17 +85,33 @@ function parseFrictionUrl(url) {
   };
 }
 
-function getFileManager() {
+function getICloudFileManagerAndDir() {
   try {
-    return FileManager.iCloud();
+    const fm = FileManager.iCloud();
+    const rootDir = fm.documentsDirectory();
+    return { fm, rootDir };
   } catch (_) {
-    return FileManager.local();
+    throw new Error(
+      'No se pudo acceder a iCloud Drive. Activá iCloud Drive para Scriptable en Ajustes para compartir los pases con Atajos.',
+    );
+  }
+}
+
+async function showErrorAlert(message) {
+  if (typeof Alert === 'undefined') return;
+  try {
+    const alert = new Alert();
+    alert.title = 'Error en screen-friction';
+    alert.message = message;
+    alert.addAction('OK');
+    await alert.present();
+  } catch (_) {
+    // Ignore alert presentation errors during teardown
   }
 }
 
 function writeTemporaryPass(appName, minutes) {
-  const fm = getFileManager();
-  const rootDir = fm.documentsDirectory();
+  const { fm, rootDir } = getICloudFileManagerAndDir();
   const passesDir = fm.joinPath(fm.joinPath(rootDir, 'screen-friction'), 'passes');
   if (!fm.fileExists(passesDir)) {
     fm.createDirectory(passesDir, true);
@@ -139,14 +155,22 @@ async function main() {
   const passMinutes = clampInteger(qp.pass, DEFAULT_PASS_MINUTES, 1, 120);
 
   let handled = false;
+  let pendingErrorAlert = null;
   function finish(action, targetApp, minutes) {
     if (handled) return;
     handled = true;
 
     const finalApp = sanitizeAppName(targetApp || app);
     if (action === 'enter') {
-      writeTemporaryPass(finalApp, minutes);
-      Safari.open(buildReturnShortcutUrl('enter:' + finalApp));
+      try {
+        writeTemporaryPass(finalApp, minutes);
+        Safari.open(buildReturnShortcutUrl('enter:' + finalApp));
+      } catch (err) {
+        const msg = err && err.message ? err.message : String(err);
+        pendingErrorAlert = showErrorAlert(msg).then(() => {
+          Safari.open(buildReturnShortcutUrl('cancel'));
+        });
+      }
       return;
     }
     Safari.open(buildReturnShortcutUrl('cancel'));
@@ -187,6 +211,13 @@ async function main() {
   try {
     await wv.loadHTML(runtimeHtml);
     await wv.present(true);
+    if (pendingErrorAlert) {
+      await pendingErrorAlert;
+    }
+    finish('cancel', app, 0);
+  } catch (err) {
+    const msg = err && err.message ? err.message : String(err);
+    await showErrorAlert(msg);
     finish('cancel', app, 0);
   } finally {
     Script.complete();

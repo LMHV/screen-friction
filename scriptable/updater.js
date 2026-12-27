@@ -7,11 +7,14 @@ const RAW_URL =
   'https://raw.githubusercontent.com/LMHV/screen-friction/main/dist/screen-friction.js';
 const TARGET_FILENAME = 'screen-friction.js';
 
-function getFileManager() {
+function getFileManagerAndDir() {
   try {
-    return FileManager.iCloud();
+    const icloud = FileManager.iCloud();
+    const dir = icloud.documentsDirectory();
+    return { fm: icloud, dir };
   } catch (_) {
-    return FileManager.local();
+    const local = FileManager.local();
+    return { fm: local, dir: local.documentsDirectory() };
   }
 }
 
@@ -41,8 +44,8 @@ async function main() {
       throw new Error('El archivo descargado no parece ser screen-friction.js.');
     }
 
-    const fm = getFileManager();
-    const dest = fm.joinPath(fm.documentsDirectory(), TARGET_FILENAME);
+    const { fm, dir } = getFileManagerAndDir();
+    const dest = fm.joinPath(dir, TARGET_FILENAME);
     fm.writeString(dest, code);
 
     const kb = (code.length / 1024).toFixed(1);

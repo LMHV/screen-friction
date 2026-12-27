@@ -10,6 +10,7 @@ interface MockScriptableHarness {
   writtenFiles: Map<string, string>;
   createdDirs: string[];
   openedUrls: string[];
+  alerts: Array<{ title: string; message: string }>;
   completedCount: number;
   triggerRequest(url: string): boolean;
   resolvePresent(): void;
@@ -20,6 +21,8 @@ function runWrapperInSandbox(options: {
   queryParameters?: Record<string, string>;
   shortcutParameter?: unknown;
   nowDate?: Date;
+  iCloudDocumentsThrows?: boolean;
+  writeThrows?: boolean;
 } = {}): MockScriptableHarness {
   const templatePath = resolve(process.cwd(), 'src/scriptable/wrapper.template.js');
   const template = readFileSync(templatePath, 'utf8');
@@ -31,6 +34,7 @@ function runWrapperInSandbox(options: {
   const writtenFiles = new Map<string, string>();
   const createdDirs: string[] = [];
   const openedUrls: string[] = [];
+  const alerts: Array<{ title: string; message: string }> = [];
   let loadedHtml: string | null = null;
   let presentFullscreen: boolean | null = null;
   let completedCount = 0;
@@ -68,8 +72,38 @@ function runWrapperInSandbox(options: {
     }
   }
 
-  const fakeFs = {
-    documentsDirectory: () => '/icloud/Scriptable',
+  class MockAlert {
+    title = '';
+    message = '';
+    addAction(): void {}
+    async present(): Promise<number> {
+      alerts.push({ title: this.title, message: this.message });
+      return 0;
+    }
+  }
+
+  const icloudFs = {
+    documentsDirectory: () => {
+      if (options.iCloudDocumentsThrows) {
+        throw new Error('iCloud Drive disabled');
+      }
+      return '/icloud/Scriptable';
+    },
+    joinPath: (...parts: string[]) => parts.join('/'),
+    fileExists: (p: string) => createdDirs.includes(p) || writtenFiles.has(p),
+    createDirectory: (p: string) => {
+      createdDirs.push(p);
+    },
+    writeString: (p: string, content: string) => {
+      if (options.writeThrows) {
+        throw new Error('Disk full');
+      }
+      writtenFiles.set(p, content);
+    },
+  };
+
+  const localFs = {
+    documentsDirectory: () => '/local/Scriptable',
     joinPath: (...parts: string[]) => parts.join('/'),
     fileExists: (p: string) => createdDirs.includes(p) || writtenFiles.has(p),
     createDirectory: (p: string) => {
@@ -84,9 +118,10 @@ function runWrapperInSandbox(options: {
   const sandbox = {
     Date: FakeDate,
     WebView: MockWebView,
+    Alert: MockAlert,
     FileManager: {
-      iCloud: () => fakeFs,
-      local: () => fakeFs,
+      iCloud: () => icloudFs,
+      local: () => localFs,
     },
     Safari: {
       open: vi.fn((url: string) => {
@@ -117,6 +152,7 @@ function runWrapperInSandbox(options: {
     writtenFiles,
     createdDirs,
     openedUrls,
+    alerts,
     get completedCount() {
       return completedCount;
     },
@@ -208,6 +244,53 @@ describe('Scriptable wrapper runtime', () => {
     expect(harness.openedUrls).toEqual([
       'shortcuts://run-shortcut?name=ScreenFrictionReturn&input=text&text=cancel',
     ]);
+    expect(harness.completedCount).toBe(1);
+  });
+
+  it('refuses silent local fallback when iCloud is disabled, alerts user, and exits cleanly to cancel', async () => {
+    const harness = runWrapperInSandbox({
+      queryParameters: { app: 'Binance' },
+      iCloudDocumentsThrows: true,
+    });
+    await flushMicrotasks();
+
+    const allowed = harness.triggerRequest('friction://enter?app=Binance&minutes=5');
+    expect(allowed).toBe(false);
+    await flushMicrotasks();
+
+    expect(harness.writtenFiles.size).toBe(0);
+    expect(harness.alerts).toHaveLength(1);
+    expect(harness.alerts[0].message).toContain('iCloud');
+    expect(harness.openedUrls).toEqual([
+      'shortcuts://run-shortcut?name=ScreenFrictionReturn&input=text&text=cancel',
+    ]);
+
+    harness.resolvePresent();
+    await harness.runPromise;
+    expect(harness.openedUrls).toHaveLength(1);
+    expect(harness.completedCount).toBe(1);
+  });
+
+  it('alerts user and routes to cancel instead of stranding when pass write throws', async () => {
+    const harness = runWrapperInSandbox({
+      queryParameters: { app: 'Binance' },
+      writeThrows: true,
+    });
+    await flushMicrotasks();
+
+    const allowed = harness.triggerRequest('friction://enter?app=Binance&minutes=5');
+    expect(allowed).toBe(false);
+    await flushMicrotasks();
+
+    expect(harness.writtenFiles.size).toBe(0);
+    expect(harness.alerts).toHaveLength(1);
+    expect(harness.openedUrls).toEqual([
+      'shortcuts://run-shortcut?name=ScreenFrictionReturn&input=text&text=cancel',
+    ]);
+
+    harness.resolvePresent();
+    await harness.runPromise;
+    expect(harness.openedUrls).toHaveLength(1);
     expect(harness.completedCount).toBe(1);
   });
 });

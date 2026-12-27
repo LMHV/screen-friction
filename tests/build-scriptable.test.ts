@@ -54,11 +54,20 @@ describe('build-scriptable', () => {
     expect(evaluator()).toBe(hostileHtml);
   });
 
-  it('builds dist/screen-friction.js cleanly from dist-web/ under 50 KB with zero external refs', () => {
-    const outDir = mkdtempSync(join(tmpdir(), 'sf-out-'));
+  it('builds a valid standalone Scriptable bundle under 50 KB with zero external refs', () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'sf-out-'));
     try {
-      const outPath = join(outDir, 'screen-friction.js');
-      const result = buildScriptable({ outPath });
+      const webDir = join(tmpRoot, 'web');
+      mkdirSync(join(webDir, '_astro'), { recursive: true });
+      writeFileSync(join(webDir, '_astro', 'style.css'), 'body{background:#11120e;}');
+      writeFileSync(join(webDir, '_astro', 'client.js'), 'console.log("ready");');
+      writeFileSync(
+        join(webDir, 'index.html'),
+        '<!doctype html><html><head><link rel="stylesheet" href="/_astro/style.css"></head><body><script type="module" src="/_astro/client.js"></script></body></html>',
+      );
+
+      const outPath = join(tmpRoot, 'screen-friction.js');
+      const result = buildScriptable({ webDir, outPath });
 
       expect(result.bytes).toBeGreaterThan(1000);
       expect(result.bytes).toBeLessThan(50_000);
@@ -67,10 +76,16 @@ describe('build-scriptable', () => {
 
       const content = readFileSync(outPath, 'utf8');
       expect(content.startsWith('// Variables used by Scriptable.')).toBe(true);
-      // Verify syntactic validity as a classic JS script
       expect(() => new Function(content)).not.toThrow();
+
+      // Also verify the committed dist/screen-friction.js artifact directly
+      const committedPath = join(process.cwd(), 'dist', 'screen-friction.js');
+      const committed = readFileSync(committedPath, 'utf8');
+      expect(Buffer.byteLength(committed, 'utf8')).toBeLessThan(50_000);
+      expect(committed.startsWith('// Variables used by Scriptable.')).toBe(true);
+      expect(() => new Function(committed)).not.toThrow();
     } finally {
-      rmSync(outDir, { recursive: true, force: true });
+      rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
 });

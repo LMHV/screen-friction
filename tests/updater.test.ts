@@ -14,6 +14,7 @@ async function runUpdater(options: {
   responseBody?: string;
   statusCode?: number;
   throwError?: Error;
+  iCloudDocumentsThrows?: boolean;
 }): Promise<UpdaterRunResult> {
   const updaterPath = resolve(process.cwd(), 'scriptable/updater.js');
   const code = readFileSync(updaterPath, 'utf8');
@@ -48,8 +49,21 @@ async function runUpdater(options: {
     }
   }
 
-  const fakeFs = {
-    documentsDirectory: () => '/icloud/Scriptable',
+  const icloudFs = {
+    documentsDirectory: () => {
+      if (options.iCloudDocumentsThrows) {
+        throw new Error('iCloud Drive is not enabled');
+      }
+      return '/icloud/Scriptable';
+    },
+    joinPath: (...parts: string[]) => parts.join('/'),
+    writeString: (p: string, content: string) => {
+      writtenFiles.set(p, content);
+    },
+  };
+
+  const localFs = {
+    documentsDirectory: () => '/local/Scriptable',
     joinPath: (...parts: string[]) => parts.join('/'),
     writeString: (p: string, content: string) => {
       writtenFiles.set(p, content);
@@ -60,8 +74,8 @@ async function runUpdater(options: {
     Request: MockRequest,
     Alert: MockAlert,
     FileManager: {
-      iCloud: () => fakeFs,
-      local: () => fakeFs,
+      iCloud: () => icloudFs,
+      local: () => localFs,
     },
     Script: {
       complete: vi.fn(() => {
@@ -106,5 +120,20 @@ describe('scriptable/updater.js', () => {
     expect(resultEmpty.alerts).toHaveLength(1);
     expect(resultEmpty.alerts[0].title).toContain('Error');
     expect(resultEmpty.completedCount).toBe(1);
+  });
+
+  it('falls back to local FileManager when iCloud documentsDirectory() throws', async () => {
+    const validBundle =
+      '// Variables used by Scriptable.\n// screen-friction (MVP v1)\nconsole.log("ok");';
+    const result = await runUpdater({
+      responseBody: validBundle,
+      statusCode: 200,
+      iCloudDocumentsThrows: true,
+    });
+
+    expect(result.writtenFiles.get('/local/Scriptable/screen-friction.js')).toBe(validBundle);
+    expect(result.alerts).toHaveLength(1);
+    expect(result.alerts[0].title).toContain('Actualizado');
+    expect(result.completedCount).toBe(1);
   });
 });

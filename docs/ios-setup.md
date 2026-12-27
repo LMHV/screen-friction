@@ -15,7 +15,7 @@ Guía paso a paso para conectar `screen-friction` con **Binance** en iOS usando 
    - Debería aparecer una alerta **"Actualizado — screen-friction.js guardado correctamente"**.
    - Si volvés a la lista de scripts, vas a ver el nuevo script **`screen-friction`**.
 
-**Prueba rápida:** Tocá **`screen-friction`** directamente en Scriptable. Debería abrirse en pantalla completa la pausa oscura de 10 segundos para Binance.
+> **Nota:** Asegurate de tener **iCloud Drive** activado para Scriptable (*Ajustes → tu nombre → iCloud → Drive → Scriptable*) para que los pases temporales se compartan con Atajos.
 
 ---
 
@@ -31,6 +31,8 @@ Este atajo de 4 bloques permite que los botones **"No entrar"** y **"Entrar a Bi
    3. *(Adentro de De lo contrario)* **Ir a la pantalla de inicio**
    4. **Fin de si**
 4. Tocá **Listo**.
+
+**Prueba rápida:** Abrí **Scriptable** y tocá **`screen-friction`**. Debería mostrarse la pantalla oscura de 10 segundos y, al tocar **"No entrar"**, devolverte a la pantalla de inicio *(probá primero "No entrar" para no crear un pase de 5 minutos antes del Paso 4)*.
 
 ---
 
@@ -51,12 +53,13 @@ Este atajo de 4 bloques permite que los botones **"No entrar"** y **"Entrar a Bi
       - En *Ruta* escribí exactamente: `screen-friction/passes/Binance.txt`
       - Tocá la flechita **`>`** del bloque y **desactivá** *Error si no se encuentra*.
    2. **Si** `Archivo` **tiene algún valor**
+      - *(Adentro del Si)* **Obtener texto de la entrada** → entrada: **`Archivo`**
       - *(Adentro del Si)* **Dar formato a fecha**
         - Fecha: **Fecha actual**
         - Tocá **`>`** → *Formato de fecha*: **Personalizado**
         - *Cadena de formato*: `yyyyMMddHHmmss`
       - *(Adentro del Si)* **Si**:
-        - Tocá el primer valor → elegí **`Archivo`** → tocá de nuevo sobre **`Archivo`** y cambiá *Tipo* a **Número**.
+        - Tocá el primer valor → elegí **`Texto`** *(la salida de "Obtener texto de la entrada")* → tocá de nuevo sobre **`Texto`** y cambiá *Tipo* a **Número**.
         - Condición: **es mayor que**.
         - Segundo valor: elegí **`Fecha formateada`** *(tocá sobre ella y cambiá Tipo a **Número** si te lo pide)*.
       - *(Adentro del Si interno)* **Detener este atajo**
@@ -75,8 +78,8 @@ Este atajo de 4 bloques permite que los botones **"No entrar"** y **"Entrar a Bi
 
 1. Volvé a la pantalla de inicio y tocá **Binance**.
    - La primera vez iOS puede pedirte confirmación para abrir Scriptable o Atajos: tocá **Permitir siempre**.
-2. **Test de salida rápida:** Tocá **"No entrar"** durante la cuenta regresiva → deberías volver al Home en 1 toque.
-3. **Test de entrada con pase (5 min):** Abrí **Binance** otra vez, esperá los **10 segundos** y tocá **"Entrar a Binance (5 min) →"**.
+2. **Test de salida rápida (y corridas seguidas):** Tocá **"No entrar"** durante la cuenta regresiva → deberías volver al Home en 1 toque. Volvé a abrir **Binance** inmediatamente para confirmar que Scriptable arranca una pausa nueva limpia desde `10`.
+3. **Test de entrada con pase (5 min):** Esperá los **10 segundos** y tocá **"Entrar a Binance (5 min) →"**.
    - Debería abrir Binance sin volver a mostrar la pausa.
    - Si cerrás y volvés a abrir Binance dentro de esos 5 minutos, entra directo sin parpadear.
    - Pasados los 5 minutos, vuelve a pedirte la pausa de 10 segundos.
