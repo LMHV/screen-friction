@@ -74,4 +74,26 @@ final class FrictionIntentsTests: XCTestCase {
 
         XCTAssertNil(FrictionRouter.shared.activeSession)
     }
+
+    @MainActor
+    func testCheckFrictionIntentClearsSessionWhenForegroundContinuationFails() async throws {
+        let testAppName = "TestApp-\(UUID().uuidString.prefix(8))"
+        defer {
+            PassStore.shared.revokePass(for: testAppName)
+            FrictionRouter.shared.handleSceneBackground()
+        }
+
+        FrictionRouter.shared.handleSceneBackground()
+        PassStore.shared.revokePass(for: testAppName)
+
+        let intent = CheckFrictionIntent()
+        intent.appName = testAppName
+        intent.holdSeconds = 10
+        intent.passMinutes = 5
+
+        _ = try await intent.perform()
+
+        // Outside a real Shortcuts host, continueInForeground throws and the catch path must clear activeSession.
+        XCTAssertNil(FrictionRouter.shared.activeSession)
+    }
 }

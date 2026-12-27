@@ -32,7 +32,7 @@ public struct CheckFrictionIntent: AppIntent {
             return .result()
         }
 
-        FrictionRouter.shared.startPause(
+        let session = FrictionRouter.shared.startPause(
             appName: appName,
             holdSeconds: holdSeconds,
             passMinutes: passMinutes,
@@ -42,7 +42,8 @@ public struct CheckFrictionIntent: AppIntent {
         do {
             try await continueInForeground(alwaysConfirm: false)
         } catch {
-            // System declined foreground continuation in this context; avoid surfacing a crash.
+            // Clear the pending session so tapping the app icon later opens HomeView instead of a stale pause.
+            FrictionRouter.shared.clearSession(id: session.id)
         }
 
         return .result()

@@ -196,6 +196,28 @@ final class FrictionRouterTests: XCTestCase {
     }
 
     @MainActor
+    func testClearSessionOnlyClearsMatchingSessionID() {
+        let (passStore, cleanup) = Self.makeIsolatedPassStore()
+        defer { cleanup() }
+
+        let router = FrictionRouter(
+            passStore: passStore,
+            exitCoordinator: MockExitCoordinator(),
+            haptics: MockHaptics()
+        )
+
+        let first = router.startPause(appName: "Binance")
+        let second = router.startPause(appName: "Instagram")
+
+        router.clearSession(id: first.id)
+        XCTAssertEqual(router.activeSession?.id, second.id)
+
+        router.clearSession(id: second.id)
+        XCTAssertNil(router.activeSession)
+        XCTAssertFalse(router.isActionLocked)
+    }
+
+    @MainActor
     func testRevokePassRemovesFromStoreAndIncrementsRevision() {
         let (passStore, cleanup) = Self.makeIsolatedPassStore()
         defer { cleanup() }

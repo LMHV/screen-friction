@@ -8,6 +8,7 @@ public struct HomeView: View {
     }
 
     public var body: some View {
+        let _ = router.passesRevision
         TimelineView(.periodic(from: .now, by: 1.0)) { context in
             let passes = router.activePasses(at: context.date)
             ZStack {

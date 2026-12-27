@@ -81,12 +81,23 @@ jobs:
           APP_PATH="build/Build/Products/Release-iphoneos/ScreenFriction.app"
           test -d "$APP_PATH"
           plutil -p "$APP_PATH/Info.plist"
+          python3 - "$APP_PATH/Info.plist" <<'PY'
+          import plistlib, sys
+          with open(sys.argv[1], "rb") as f:
+              info = plistlib.load(f)
+          assert info.get("UIDeviceFamily") == [1], f"Unexpected UIDeviceFamily: {info.get('UIDeviceFamily')}"
+          assert info.get("CFBundleShortVersionString") == "1.0.0", f"Unexpected version: {info.get('CFBundleShortVersionString')}"
+          assert info.get("UISupportedInterfaceOrientations") == ["UIInterfaceOrientationPortrait"], f"Unexpected orientations: {info.get('UISupportedInterfaceOrientations')}"
+          assert info.get("LSApplicationQueriesSchemes") == ["shortcuts"], f"Unexpected schemes: {info.get('LSApplicationQueriesSchemes')}"
+          print("Info.plist constraints verified:", info["UIDeviceFamily"], info["CFBundleShortVersionString"])
+          PY
           rm -rf Payload ScreenFriction.ipa
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
           zip -qry ScreenFriction.ipa Payload
           unzip -l ScreenFriction.ipa | grep -q "Payload/ScreenFriction.app/Info.plist"
           unzip -l ScreenFriction.ipa | grep -q "Payload/ScreenFriction.app/ScreenFriction"
+          unzip -l ScreenFriction.ipa | grep -q "Payload/ScreenFriction.app/Metadata.appintents/"
           ls -lh ScreenFriction.ipa
 
       - name: Upload ScreenFriction.ipa artifact

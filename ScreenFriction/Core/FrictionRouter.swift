@@ -53,19 +53,20 @@ public final class FrictionRouter {
         self.clock = clock
     }
 
+    @discardableResult
     public func startPause(
         appName: String?,
         holdSeconds: Int = CountdownModel.defaultHoldSeconds,
         passMinutes: Int = PassStore.defaultPassMinutes,
         isPreview: Bool = false
-    ) {
+    ) -> PauseSession {
         let sanitized = AppNameSanitizer.sanitize(appName)
         let clampedHold = CountdownModel.clampSeconds(holdSeconds)
         let clampedPass = PassStore.clampMinutes(passMinutes)
 
         isActionLocked = false
         readyHapticSessionID = nil
-        activeSession = PauseSession(
+        let session = PauseSession(
             id: UUID(),
             appName: sanitized,
             holdSeconds: clampedHold,
@@ -73,6 +74,17 @@ public final class FrictionRouter {
             isPreview: isPreview,
             startedAt: clock()
         )
+        activeSession = session
+        return session
+    }
+
+    public func clearSession(id: UUID) {
+        guard activeSession?.id == id else {
+            return
+        }
+        activeSession = nil
+        isActionLocked = false
+        readyHapticSessionID = nil
     }
 
     public func handleReadyReached() {
