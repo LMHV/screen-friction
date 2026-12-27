@@ -1,0 +1,383 @@
+:root {
+  --bg-canvas: #11120e;
+  --bg-card: #1c1e19;
+  --bg-card-elevated: #22251f;
+  --border-hairline: rgba(234, 232, 223, 0.08);
+  --border-perforation: rgba(234, 232, 223, 0.14);
+  --ink-primary: #eae8df;
+  --ink-secondary: #8d8e84;
+  --ink-muted: #6d6f65;
+  --accent-sage: #9caf88;
+  --accent-sage-bright: #b4c6a0;
+  --accent-sage-ink: #141612;
+  --accent-terracotta: #c87d66;
+  --accent-ochre: #c9a762;
+  --font-serif: ui-serif, 'New York', Georgia, 'Times New Roman', serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  background-image: radial-gradient(
+    ellipse 70% 42% at 50% 12%,
+    rgba(156, 175, 136, 0.09),
+    transparent 74%
+  );
+}
+
+.screen {
+  min-height: 100dvh;
+  width: 100%;
+  max-width: 440px;
+  margin: 0 auto;
+  padding:
+    max(28px, env(safe-area-inset-top))
+    20px
+    max(28px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+/* Header & Threshold Split-Circle Emblem */
+.header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.emblem {
+  width: 72px;
+  height: 72px;
+  display: block;
+  transition: transform 0.6s ease, opacity 0.6s ease;
+}
+
+.screen[data-state='holding'] .emblem {
+  animation: threshold-breathe 4.6s ease-in-out infinite;
+}
+
+.screen[data-state='ready'] .emblem {
+  animation: none;
+  transform: scale(1);
+  opacity: 0.96;
+}
+
+@keyframes threshold-breathe {
+  0%,
+  100% {
+    transform: scale(0.97);
+    opacity: 0.84;
+  }
+  50% {
+    transform: scale(1.035);
+    opacity: 1;
+  }
+}
+
+.app-label {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink-secondary);
+}
+
+/* Ticket-Stub Card */
+.card-stack {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.ticket {
+  width: 100%;
+  background: var(--bg-card);
+  border: 1px solid var(--border-hairline);
+  border-radius: 22px;
+  box-shadow: 0 20px 54px rgba(0, 0, 0, 0.48);
+  overflow: hidden;
+  position: relative;
+}
+
+.ticket-top {
+  padding: 22px 24px 26px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.ticket-meta {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 24px;
+}
+
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent-terracotta);
+  transition: color 0.35s ease;
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background-color: currentColor;
+  flex-shrink: 0;
+}
+
+.screen[data-state='ready'] .status-badge {
+  color: var(--accent-ochre);
+}
+
+.ticket-app {
+  font-size: 0.8rem;
+  color: var(--ink-secondary);
+  font-weight: 500;
+}
+
+.countdown {
+  font-family: var(--font-serif);
+  font-size: clamp(4.1rem, 17vw, 5rem);
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-primary);
+  margin: 0 0 18px;
+}
+
+.progress-track {
+  width: 100%;
+  max-width: 220px;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(234, 232, 223, 0.08);
+  overflow: hidden;
+  margin-bottom: 24px;
+}
+
+.progress-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent-terracotta);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 120ms linear, background-color 0.35s ease;
+}
+
+.screen[data-state='ready'] .progress-fill {
+  background: var(--accent-ochre);
+}
+
+.prompt {
+  margin: 0;
+  max-width: 26ch;
+  font-family: var(--font-serif);
+  font-size: 1.18rem;
+  line-height: 1.42;
+  color: rgba(234, 232, 223, 0.92);
+}
+
+/* Perforation with Semicircular Ticket Notches */
+.ticket-divider {
+  position: relative;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  padding: 0 18px;
+}
+
+.ticket-divider::before,
+.ticket-divider::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  transform: translateY(-50%);
+}
+
+.ticket-divider::before {
+  left: -11px;
+}
+
+.ticket-divider::after {
+  right: -11px;
+}
+
+.ticket-perforation {
+  width: 100%;
+  border: 0;
+  border-top: 1px dashed var(--border-perforation);
+  margin: 0;
+}
+
+.ticket-bottom {
+  padding: 16px 20px 20px;
+}
+
+/* Primary Exit ("No entrar") — Sage CTA */
+.btn-cancel {
+  width: 100%;
+  min-height: 52px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--accent-sage);
+  color: var(--accent-sage-ink);
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  transition: background-color 0.2s ease, transform 0.12s ease;
+}
+
+.btn-cancel:hover {
+  background: var(--accent-sage-bright);
+}
+
+.btn-cancel:active {
+  transform: scale(0.985);
+}
+
+/* Secondary Action ("Entrar") — Quiet Ghost */
+.btn-enter {
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 18px;
+  border-radius: 14px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  font-family: var(--font-sans);
+  font-size: 0.94rem;
+  font-weight: 500;
+  cursor: not-allowed;
+  transition:
+    color 0.3s ease,
+    border-color 0.3s ease,
+    background-color 0.2s ease,
+    transform 0.12s ease;
+}
+
+.btn-enter:not(:disabled) {
+  color: var(--ink-primary);
+  border-color: rgba(201, 167, 98, 0.35);
+  background: rgba(201, 167, 98, 0.07);
+  cursor: pointer;
+}
+
+.btn-enter:not(:disabled):hover {
+  border-color: rgba(201, 167, 98, 0.58);
+  background: rgba(201, 167, 98, 0.13);
+}
+
+.btn-enter:not(:disabled):active {
+  transform: scale(0.985);
+}
+
+/* Footer / Dev Mock Banner */
+.footer {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.whisper {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+  text-align: center;
+}
+
+.dev-banner {
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--bg-card-elevated);
+  border: 1px solid rgba(156, 175, 136, 0.28);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.76rem;
+  color: var(--ink-primary);
+}
+
+.dev-banner[hidden] {
+  display: none;
+}
+
+.dev-message {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.dev-reset {
+  flex-shrink: 0;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-perforation);
+  background: transparent;
+  color: var(--accent-sage);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .screen[data-state='holding'] .emblem {
+    animation: none;
+  }
+  .progress-fill,
+  .btn-cancel,
+  .btn-enter {
+    transition: none;
+  }
+}
