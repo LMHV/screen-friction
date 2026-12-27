@@ -1,0 +1,23 @@
+{
+  "name": "screen-friction",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build:web": "astro build",
+    "build:scriptable": "node scripts/build-scriptable.mjs",
+    "build": "pnpm build:web && pnpm build:scriptable",
+    "test": "vitest run",
+    "typecheck": "astro check && tsc --noEmit"
+  },
+  "dependencies": {
+    "astro": "^5.7.0"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.4",
+    "jsdom": "^26.1.0",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.2"
+  }
+}
