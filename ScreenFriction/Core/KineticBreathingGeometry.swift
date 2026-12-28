@@ -96,6 +96,49 @@ public struct KineticPoint3D: Equatable, Sendable {
     }
 }
 
+/// Precomputed 3D Euler rotation trig values to avoid redundant `sin`/`cos` per vertex at 120 fps.
+public struct KineticRotation3D: Equatable, Sendable {
+    public let cx: Double
+    public let sx: Double
+    public let cy: Double
+    public let sy: Double
+    public let cz: Double
+    public let sz: Double
+    public let hasZ: Bool
+
+    public init(rx: Double, ry: Double, rz: Double = 0.0) {
+        self.cx = cos(rx)
+        self.sx = sin(rx)
+        self.cy = cos(ry)
+        self.sy = sin(ry)
+        if rz != 0.0 {
+            self.cz = cos(rz)
+            self.sz = sin(rz)
+            self.hasZ = true
+        } else {
+            self.cz = 1.0
+            self.sz = 0.0
+            self.hasZ = false
+        }
+    }
+
+    @inline(__always)
+    public func apply(to point: KineticPoint3D) -> KineticPoint3D {
+        let x1 = point.x * cy + point.z * sy
+        let z1 = -point.x * sy + point.z * cy
+        let y2 = point.y * cx - z1 * sx
+        let z2 = point.y * sx + z1 * cx
+        if hasZ {
+            return KineticPoint3D(
+                x1 * cz - y2 * sz,
+                x1 * sz + y2 * cz,
+                z2
+            )
+        }
+        return KineticPoint3D(x1, y2, z2)
+    }
+}
+
 public struct ProjectedKineticPoint: Equatable, Sendable {
     public let x: CGFloat
     public let y: CGFloat
@@ -230,8 +273,8 @@ public enum KineticBreathingGeometry: Sendable {
             // Unit sphere * harmonic peak (1 + 0.12 = 1.12)
             worstCaseRadialMultiplier = 1.13
         case .torus:
-            // Normalized torus point max magnitude: (1 + 0.54 + 0.12) / 1.66 <= 1.0
-            worstCaseRadialMultiplier = 1.04
+            // Normalized torus point max magnitude <= 1.0
+            worstCaseRadialMultiplier = 1.0
         case .random:
             worstCaseRadialMultiplier = 1.16
         }
@@ -257,15 +300,13 @@ public enum KineticBreathingGeometry: Sendable {
         )
     }
 
-    /// Evaluates a point on the normalized `(3, 5)` braided torus knot (guaranteed magnitude <= ~1.02).
+    /// Evaluates a point on the normalized `(3, 5)` braided torus knot (guaranteed magnitude <= 1.0).
     public static func torusKnotPoint(
         u: Double,
         strandOffset: Double,
         time: Double,
         expansion: Double,
-        rx: Double,
-        ry: Double,
-        rz: Double
+        rotation: KineticRotation3D
     ) -> KineticPoint3D {
         let tubeSpread = 0.22 + 0.32 * expansion
         let rCore = 1.0 + tubeSpread * cos(5.0 * u)
@@ -279,9 +320,27 @@ public enum KineticBreathingGeometry: Sendable {
         y += sin(braidAngle) * braidAmp
         z += sin(braidAngle * 0.5) * braidAmp
 
-        // Worst-case raw 3D norm: sqrt((1 + 0.54)^2 + 0.54^2) + sqrt(3) * 0.116 <= 1.83
-        let invNorm = 1.0 / 1.84
+        // Exact worst-case raw 3D norm: (1 + 0.54) + sqrt(2) * 0.116 <= 1.704
+        let invNorm = 1.0 / 1.72
         let normalized = KineticPoint3D(x * invNorm, y * invNorm, z * invNorm)
-        return normalized.rotated(rx: rx, ry: ry, rz: rz)
+        return rotation.apply(to: normalized)
+    }
+
+    public static func torusKnotPoint(
+        u: Double,
+        strandOffset: Double,
+        time: Double,
+        expansion: Double,
+        rx: Double,
+        ry: Double,
+        rz: Double
+    ) -> KineticPoint3D {
+        torusKnotPoint(
+            u: u,
+            strandOffset: strandOffset,
+            time: time,
+            expansion: expansion,
+            rotation: KineticRotation3D(rx: rx, ry: ry, rz: rz)
+        )
     }
 }

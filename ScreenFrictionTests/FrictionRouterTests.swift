@@ -785,15 +785,51 @@ final class FrictionRouterTests: XCTestCase {
         XCTAssertEqual(h.configStore.load().breathingStyle, .torus)
         XCTAssertFalse(h.configStore.load().repeatOvertimeAlerts)
 
-        // CoreHaptics breathing session lifecycle: starts on appear when enabled, stops on disappear/disable
+        // CoreHaptics breathing session lifecycle: starts on appear, scoped disappear ignores stale session IDs,
+        // hard-blocked sessions never start breathing, and disable/background/clearSession all stop cleanly
         h.router.saveGuidedBreathingEnabled(true)
-        let previewSession = h.router.startPreviewPause(for: "Binance")
+        let firstPreview = h.router.startPreviewPause(for: "Binance")
         let startsBefore = h.haptics.startedBreathingDurations.count
         let stopsBefore = h.haptics.stoppedBreathingCount
-        h.router.handleBreathingSessionAppear(sessionID: previewSession.id)
+        h.router.handleBreathingSessionAppear(sessionID: firstPreview.id)
         XCTAssertEqual(h.haptics.startedBreathingDurations.count, startsBefore + 1)
-        h.router.handleBreathingSessionDisappear()
+
+        // Replacement session starts before stale onDisappear fires -> stale onDisappear MUST NOT stop new haptics
+        let replacementPreview = h.router.startPreviewPause(for: "Binance")
+        h.router.handleBreathingSessionAppear(sessionID: replacementPreview.id)
+        XCTAssertEqual(h.haptics.startedBreathingDurations.count, startsBefore + 2)
+        h.router.handleBreathingSessionDisappear(sessionID: firstPreview.id)
+        XCTAssertEqual(h.haptics.stoppedBreathingCount, stopsBefore)
+
+        // Matching disappear stops haptics
+        h.router.handleBreathingSessionDisappear(sessionID: replacementPreview.id)
         XCTAssertEqual(h.haptics.stoppedBreathingCount, stopsBefore + 1)
+
+        // clearSession, handleSceneBackground, and saveGuidedBreathingEnabled(false) all stop haptics
+        h.router.handleBreathingSessionAppear(sessionID: replacementPreview.id)
+        h.router.clearSession(id: replacementPreview.id)
+        XCTAssertEqual(h.haptics.stoppedBreathingCount, stopsBefore + 2)
+
+        let bgSession = h.router.startPreviewPause(for: "Binance")
+        h.router.handleBreathingSessionAppear(sessionID: bgSession.id)
+        h.router.handleSceneBackground()
+        XCTAssertEqual(h.haptics.stoppedBreathingCount, stopsBefore + 3)
+
+        let disableSession = h.router.startPreviewPause(for: "Binance")
+        h.router.handleBreathingSessionAppear(sessionID: disableSession.id)
+        h.router.saveGuidedBreathingEnabled(false)
+        XCTAssertEqual(h.haptics.stoppedBreathingCount, stopsBefore + 4)
+        h.router.handleCancel()
+
+        // Hard-blocked session never starts breathing haptics even when guided breathing is enabled
+        h.router.saveGuidedBreathingEnabled(true)
+        let blocked = PolicyDecision.blocked(
+            BlockedContext(appName: "Binance", passKey: "binance", groupID: nil, reason: .appDailyCap(used: 3, limit: 3))
+        )
+        let blockedSession = h.router.present(decision: blocked, isPreview: true)!
+        let startsBeforeBlocked = h.haptics.startedBreathingDurations.count
+        h.router.handleBreathingSessionAppear(sessionID: blockedSession.id)
+        XCTAssertEqual(h.haptics.startedBreathingDurations.count, startsBeforeBlocked)
         h.router.handleCancel()
 
         // Unlock, set cooldownMinutes = 0 while a pass is active -> revoking must NOT resurrect cooldown

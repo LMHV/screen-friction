@@ -11,6 +11,7 @@ public struct SettingsView: View {
     @State private var testNotificationFeedback: String?
     @State private var testFeedbackToken = UUID()
     @State private var previewEpoch = Date()
+    @State private var isSettingsVisible = false
     @State private var activeResetAlert: ResetAlert?
 
     private enum ResetAlert: Equatable {
@@ -68,6 +69,12 @@ public struct SettingsView: View {
             .navigationBarTitleDisplayMode(.large)
             .task {
                 notificationDiagnostics = await router.notificationDiagnostics()
+            }
+            .onAppear {
+                isSettingsVisible = true
+            }
+            .onDisappear {
+                isSettingsVisible = false
             }
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .active {
@@ -674,7 +681,8 @@ public struct SettingsView: View {
                     startedAt: previewEpoch,
                     holdSeconds: nil,
                     isEmergency: false,
-                    isCompactPreview: true
+                    isCompactPreview: true,
+                    isPaused: !isSettingsVisible || activeSheet != nil || activeResetAlert != nil || scenePhase != .active
                 )
                 .frame(width: 72, height: 72)
                 .background(
@@ -717,8 +725,9 @@ public struct SettingsView: View {
                                         ? ThresholdTheme.accentSageInk
                                         : ThresholdTheme.inkPrimary
                                 )
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 8)
+                                .frame(minHeight: 36)
                                 .background(
                                     Capsule()
                                         .fill(
@@ -736,6 +745,7 @@ public struct SettingsView: View {
                                             lineWidth: 1
                                         )
                                 )
+                                .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(isSelected ? .isSelected : [])

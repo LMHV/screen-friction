@@ -300,17 +300,24 @@ private struct PauseCountdownContentView: View {
         .onAppear {
             if !snapshot.isReady {
                 router.handleBreathingSessionAppear(sessionID: session.id)
+                if guidedBreathingEnabled, !breathing.isComplete {
+                    router.handleBreathingPhaseChanged(
+                        sessionID: session.id,
+                        phaseIndex: breathing.phaseIndex,
+                        phase: breathing.phase
+                    )
+                }
             }
         }
         .onDisappear {
-            router.handleBreathingSessionDisappear()
+            router.handleBreathingSessionDisappear(sessionID: session.id)
         }
         .onChange(of: snapshot.isReady, initial: true) { _, isReady in
             if isReady {
                 router.handleReadyReached()
             }
         }
-        .onChange(of: breathing.phaseIndex, initial: true) { _, newPhaseIndex in
+        .onChange(of: breathing.phaseIndex, initial: false) { _, newPhaseIndex in
             guard guidedBreathingEnabled, !snapshot.isReady, !breathing.isComplete else {
                 return
             }

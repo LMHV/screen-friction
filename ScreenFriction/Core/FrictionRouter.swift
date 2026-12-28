@@ -104,6 +104,7 @@ public final class FrictionRouter {
     private let calendar: Calendar
     @ObservationIgnored private var readyHapticSessionID: UUID?
     @ObservationIgnored private var lastBreathingCueKey: BreathingCueKey?
+    @ObservationIgnored private var activeBreathingSessionID: UUID?
 
     public init(
         passStore: PassStore = .shared,
@@ -275,6 +276,7 @@ public final class FrictionRouter {
     public func clearSession(id: UUID) {
         guard activeSession?.id == id else { return }
         haptics.stopBreathingSession()
+        activeBreathingSessionID = nil
         activeSession = nil
         isActionLocked = false
         readyHapticSessionID = nil
@@ -291,10 +293,13 @@ public final class FrictionRouter {
         else {
             return
         }
+        activeBreathingSessionID = sessionID
         haptics.startBreathingSession(durationSeconds: session.holdSeconds)
     }
 
-    public func handleBreathingSessionDisappear() {
+    public func handleBreathingSessionDisappear(sessionID: UUID) {
+        guard activeBreathingSessionID == sessionID else { return }
+        activeBreathingSessionID = nil
         haptics.stopBreathingSession()
     }
 
@@ -328,12 +333,14 @@ public final class FrictionRouter {
             return
         }
         readyHapticSessionID = session.id
+        activeBreathingSessionID = nil
         haptics.playReadyTick()
     }
 
     public func handleCancel() {
         guard !isActionLocked, let session = activeSession else { return }
         isActionLocked = true
+        activeBreathingSessionID = nil
         haptics.playCancelImpact()
         activeSession = nil
         lastBreathingCueKey = nil
@@ -349,6 +356,7 @@ public final class FrictionRouter {
             return
         }
         isActionLocked = true
+        activeBreathingSessionID = nil
         haptics.playEnterSuccess()
         activeSession = nil
         lastBreathingCueKey = nil
@@ -399,6 +407,7 @@ public final class FrictionRouter {
     }
 
     public func handleSceneBackground() {
+        activeBreathingSessionID = nil
         haptics.stopBreathingSession()
         if let session = activeSession, !session.isPreview, !isActionLocked {
             recordDismissOutcome(for: session)
@@ -582,6 +591,7 @@ public final class FrictionRouter {
     public func saveGuidedBreathingEnabled(_ enabled: Bool) {
         configStore.updateGuidedBreathingEnabled(enabled)
         if !enabled {
+            activeBreathingSessionID = nil
             haptics.stopBreathingSession()
         }
         configRevision += 1

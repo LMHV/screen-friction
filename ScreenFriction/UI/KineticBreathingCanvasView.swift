@@ -9,6 +9,7 @@ public struct KineticBreathingCanvasView: View {
     public let holdSeconds: Int?
     public let isEmergency: Bool
     public let isCompactPreview: Bool
+    public let isPaused: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -18,20 +19,25 @@ public struct KineticBreathingCanvasView: View {
         startedAt: Date,
         holdSeconds: Int? = nil,
         isEmergency: Bool = false,
-        isCompactPreview: Bool = false
+        isCompactPreview: Bool = false,
+        isPaused: Bool = false
     ) {
         self.style = style
         self.startedAt = startedAt
         self.holdSeconds = holdSeconds
         self.isEmergency = isEmergency
         self.isCompactPreview = isCompactPreview
+        self.isPaused = isPaused
     }
 
     private struct Palette {
         let sage: (Double, Double, Double)
         let ochre: (Double, Double, Double)
         let terra: (Double, Double, Double)
-        let ivory: (Double, Double, Double)
+        /// Warm bright highlight for luminous cores & foreground specular glints in both schemes.
+        let specular: (Double, Double, Double)
+        /// High-contrast accent for fine iris rings and torus traveling pulses.
+        let inkAccent: (Double, Double, Double)
         let isDark: Bool
 
         func color(_ rgb: (Double, Double, Double), alpha: Double) -> Color {
@@ -42,16 +48,31 @@ public struct KineticBreathingCanvasView: View {
                 opacity: min(1.0, max(0.0, alpha))
             )
         }
+
+        func blend(
+            _ from: (Double, Double, Double),
+            toward to: (Double, Double, Double),
+            amount: Double
+        ) -> (Double, Double, Double) {
+            let t = min(1.0, max(0.0, amount))
+            return (
+                from.0 + (to.0 - from.0) * t,
+                from.1 + (to.1 - from.1) * t,
+                from.2 + (to.2 - from.2) * t
+            )
+        }
     }
 
     private var palette: Palette {
+        let warmSpecular: (Double, Double, Double) = (250 / 255, 247 / 255, 236 / 255)
         if colorScheme == .dark {
             if isEmergency {
                 return Palette(
                     sage: (200 / 255, 125 / 255, 102 / 255),
                     ochre: (214 / 255, 174 / 255, 104 / 255),
                     terra: (168 / 255, 184 / 255, 146 / 255),
-                    ivory: (246 / 255, 240 / 255, 224 / 255),
+                    specular: warmSpecular,
+                    inkAccent: warmSpecular,
                     isDark: true
                 )
             }
@@ -59,7 +80,8 @@ public struct KineticBreathingCanvasView: View {
                 sage: (156 / 255, 175 / 255, 136 / 255),
                 ochre: (201 / 255, 167 / 255, 98 / 255),
                 terra: (200 / 255, 125 / 255, 102 / 255),
-                ivory: (246 / 255, 242 / 255, 228 / 255),
+                specular: warmSpecular,
+                inkAccent: warmSpecular,
                 isDark: true
             )
         } else {
@@ -68,7 +90,8 @@ public struct KineticBreathingCanvasView: View {
                     sage: (158 / 255, 71 / 255, 47 / 255),
                     ochre: (136 / 255, 96 / 255, 24 / 255),
                     terra: (78 / 255, 103 / 255, 61 / 255),
-                    ivory: (72 / 255, 42 / 255, 32 / 255),
+                    specular: warmSpecular,
+                    inkAccent: (72 / 255, 42 / 255, 32 / 255),
                     isDark: false
                 )
             }
@@ -76,22 +99,27 @@ public struct KineticBreathingCanvasView: View {
                 sage: (78 / 255, 103 / 255, 61 / 255),
                 ochre: (126 / 255, 92 / 255, 23 / 255),
                 terra: (158 / 255, 71 / 255, 47 / 255),
-                ivory: (42 / 255, 52 / 255, 34 / 255),
+                specular: warmSpecular,
+                inkAccent: (42 / 255, 52 / 255, 34 / 255),
                 isDark: false
             )
         }
     }
 
     public var body: some View {
-        TimelineView(.animation(paused: reduceMotion)) { timeline in
+        TimelineView(.animation(paused: reduceMotion || isPaused)) { timeline in
             Canvas { context, size in
+                guard size.width > 2, size.height > 2 else { return }
+
                 let elapsed = reduceMotion
                     ? 2.6
                     : max(0.0, timeline.date.timeIntervalSince(startedAt))
 
                 let effectiveStyle: BreathingAnimationStyle
                 if style == .random {
-                    let cycleSlot = Int(floor(elapsed / BreathingModel.cycleSeconds))
+                    // Rotate every 3.5 s in Settings mini-preview so the user immediately sees Aleatoria cycle.
+                    let slotPeriod = isCompactPreview ? 3.5 : BreathingModel.cycleSeconds
+                    let cycleSlot = Int(floor(elapsed / slotPeriod))
                     let styles = BreathingAnimationStyle.concreteStyles
                     effectiveStyle = styles[abs(cycleSlot) % styles.count]
                 } else {
@@ -99,20 +127,33 @@ public struct KineticBreathingCanvasView: View {
                 }
 
                 let expansion: Double
-                let isComplete: Bool
+                let completionBlend: Double
                 if reduceMotion {
                     expansion = 0.68
-                    isComplete = false
+                    completionBlend = 0.0
                 } else if let holdSeconds {
-                    let snap = BreathingModel.snapshot(
-                        startedAt: startedAt,
-                        now: timeline.date,
-                        durationSeconds: holdSeconds
-                    )
-                    expansion = snap.isComplete ? 0.42 : snap.expansion
-                    isComplete = snap.isComplete
+                    let clampedHold = Double(CountdownModel.clampSeconds(holdSeconds))
+                    if elapsed < clampedHold {
+                        let snap = BreathingModel.snapshot(
+                            startedAt: startedAt,
+                            now: timeline.date,
+                            durationSeconds: holdSeconds
+                        )
+                        expansion = snap.expansion
+                        completionBlend = 0.0
+                    } else {
+                        // Smooth 0.45 s settle from terminal breath expansion toward calm 0.42 (no 1-frame pop).
+                        let terminal = BreathingModel.snapshot(
+                            startedAt: startedAt,
+                            now: startedAt.addingTimeInterval(max(0.0, clampedHold - 0.001)),
+                            durationSeconds: holdSeconds
+                        ).expansion
+                        let rawT = min(1.0, max(0.0, (elapsed - clampedHold) / 0.45))
+                        let smooth = rawT * rawT * (3.0 - 2.0 * rawT)
+                        expansion = terminal + (0.42 - terminal) * smooth
+                        completionBlend = smooth
+                    }
                 } else {
-                    // Infinite ambient loop for Settings mini-preview
                     let cycleOffset = elapsed.truncatingRemainder(dividingBy: BreathingModel.cycleSeconds)
                     let loopSnap = BreathingModel.snapshot(
                         startedAt: startedAt,
@@ -120,7 +161,7 @@ public struct KineticBreathingCanvasView: View {
                         durationSeconds: 60
                     )
                     expansion = loopSnap.expansion
-                    isComplete = false
+                    completionBlend = 0.0
                 }
 
                 let margin: CGFloat = isCompactPreview ? 7 : 14
@@ -130,7 +171,7 @@ public struct KineticBreathingCanvasView: View {
                     margin: margin
                 )
                 let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
-                let maxGlowR = Double(min(size.width, size.height)) * 0.47
+                let maxGlowR = max(2.0, Double(min(size.width, size.height)) * 0.47)
                 let pal = palette
                 let time = reduceMotion ? 1.8 : elapsed
                 let strokeScale: CGFloat = isCompactPreview ? 0.62 : 1.0
@@ -144,7 +185,7 @@ public struct KineticBreathingCanvasView: View {
                         maxGlowR: maxGlowR,
                         expansion: expansion,
                         time: time,
-                        isComplete: isComplete,
+                        completionBlend: completionBlend,
                         strokeScale: strokeScale,
                         pal: pal
                     )
@@ -156,7 +197,7 @@ public struct KineticBreathingCanvasView: View {
                         maxGlowR: maxGlowR,
                         expansion: expansion,
                         time: time,
-                        isComplete: isComplete,
+                        completionBlend: completionBlend,
                         strokeScale: strokeScale,
                         pal: pal
                     )
@@ -168,7 +209,7 @@ public struct KineticBreathingCanvasView: View {
                         maxGlowR: maxGlowR,
                         expansion: expansion,
                         time: time,
-                        isComplete: isComplete,
+                        completionBlend: completionBlend,
                         strokeScale: strokeScale,
                         pal: pal
                     )
@@ -180,7 +221,7 @@ public struct KineticBreathingCanvasView: View {
                         maxGlowR: maxGlowR,
                         expansion: expansion,
                         time: time,
-                        isComplete: isComplete,
+                        completionBlend: completionBlend,
                         strokeScale: strokeScale,
                         pal: pal
                     )
@@ -199,21 +240,20 @@ public struct KineticBreathingCanvasView: View {
         maxGlowR: Double,
         expansion: Double,
         time: Double,
-        isComplete: Bool,
+        completionBlend: Double,
         strokeScale: CGFloat,
         pal: Palette
     ) {
-        let rx = sin(time * 0.30) * 0.42 + 0.22
-        let ry = time * 0.44
+        let rot = KineticRotation3D(rx: sin(time * 0.30) * 0.42 + 0.22, ry: time * 0.44)
         let currentR = safeR * (0.40 + 0.60 * expansion)
         let hingeR = currentR * (0.48 + 0.46 * expansion)
         let innerHubR = currentR * (0.28 + 0.20 * expansion)
 
-        // Soft bounded core glow
-        let glowR = min(maxGlowR, currentR * 1.18)
+        // Soft bounded core glow (warm luminous center in both Light and Dark modes)
+        let glowR = min(maxGlowR, max(2.0, currentR * 1.18))
         let coreGrad = Gradient(stops: [
-            .init(color: pal.color(pal.ivory, alpha: pal.isDark ? (0.46 + 0.22 * expansion) : (0.18 + 0.12 * expansion)), location: 0.0),
-            .init(color: pal.color(pal.ochre, alpha: (pal.isDark ? 0.30 : 0.20) + 0.14 * expansion), location: 0.34),
+            .init(color: pal.color(pal.specular, alpha: pal.isDark ? (0.46 + 0.22 * expansion) : (0.55 + 0.20 * expansion)), location: 0.0),
+            .init(color: pal.color(pal.ochre, alpha: (pal.isDark ? 0.30 : 0.24) + 0.14 * expansion), location: 0.34),
             .init(color: pal.color(pal.sage, alpha: 0.12 + 0.10 * expansion), location: 0.68),
             .init(color: .clear, location: 1.0),
         ])
@@ -226,7 +266,7 @@ public struct KineticBreathingCanvasView: View {
         // Subtle inner radial starburst from luminous core to 20 face centers
         if !isCompactPreview {
             for (idx, faceDir) in KineticBreathingGeometry.icosahedronFaceCenters.enumerated() {
-                let rFace = faceDir.rotated(rx: rx, ry: ry)
+                let rFace = rot.apply(to: faceDir)
                 let pFace = KineticBreathingGeometry.project(rFace, center: center, radius: innerHubR)
                 let alpha = pFace.depthAlpha * (0.14 + 0.16 * expansion)
                 var spoke = Path()
@@ -241,7 +281,7 @@ public struct KineticBreathingCanvasView: View {
         }
 
         // Rotate & project the 12 primary vertices
-        let rotVerts = KineticBreathingGeometry.icosahedronVertices.map { $0.rotated(rx: rx, ry: ry) }
+        let rotVerts = KineticBreathingGeometry.icosahedronVertices.map { rot.apply(to: $0) }
         let projVerts = rotVerts.map { KineticBreathingGeometry.project($0, center: center, radius: currentR) }
 
         struct EdgeItem {
@@ -273,9 +313,8 @@ public struct KineticBreathingCanvasView: View {
 
         for item in edgeItems {
             let da = min(1.0, max(0.16, (item.depth + 1.15) / 2.10))
-            let rgb = isComplete
-                ? pal.ochre
-                : (item.index % 3 == 0 ? pal.sage : (item.index % 3 == 1 ? pal.ochre : pal.terra))
+            let baseRgb = item.index % 3 == 0 ? pal.sage : (item.index % 3 == 1 ? pal.ochre : pal.terra)
+            let rgb = pal.blend(baseRgb, toward: pal.ochre, amount: completionBlend)
 
             var vPath = Path()
             vPath.move(to: CGPoint(x: item.a.x, y: item.a.y))
@@ -284,7 +323,6 @@ public struct KineticBreathingCanvasView: View {
 
             let baseWidth = CGFloat(1.3 + da * 2.1) * strokeScale
 
-            // Pass 1: soft luminous under-bloom on front-facing linkages
             if !isCompactPreview, da > 0.45 {
                 context.stroke(
                     vPath,
@@ -293,7 +331,6 @@ public struct KineticBreathingCanvasView: View {
                 )
             }
 
-            // Pass 2: crisp articulated strut
             context.stroke(
                 vPath,
                 with: .color(pal.color(rgb, alpha: da * (0.46 + 0.46 * expansion))),
@@ -310,38 +347,36 @@ public struct KineticBreathingCanvasView: View {
             )
             context.fill(
                 Path(ellipseIn: pivotRect),
-                with: .color(pal.color(pal.ivory, alpha: da * (0.35 + 0.35 * expansion)))
+                with: .color(pal.color(pal.specular, alpha: da * (0.40 + 0.35 * expansion)))
             )
         }
 
-        // Depth-sorted glowing vertex joint caps with specular highlights
+        // Depth-sorted glowing vertex joint caps with bright specular highlights
         let sortedNodes = projVerts.enumerated().sorted { $0.element.z < $1.element.z }
         for (idx, node) in sortedNodes {
             let da = node.depthAlpha
             let capR = CGFloat(2.4 + da * 3.0) * strokeScale
-            let rgb = isComplete ? pal.ochre : (idx % 2 == 0 ? pal.terra : pal.ochre)
+            let baseRgb = idx % 2 == 0 ? pal.terra : pal.ochre
+            let rgb = pal.blend(baseRgb, toward: pal.ochre, amount: completionBlend)
 
-            // Halo
             let haloR = capR * 1.9
             context.fill(
                 Path(ellipseIn: CGRect(x: node.x - haloR, y: node.y - haloR, width: haloR * 2, height: haloR * 2)),
                 with: .color(pal.color(rgb, alpha: da * (pal.isDark ? 0.24 : 0.15)))
             )
 
-            // Core cap
             context.fill(
                 Path(ellipseIn: CGRect(x: node.x - capR, y: node.y - capR, width: capR * 2, height: capR * 2)),
                 with: .color(pal.color(rgb, alpha: da * 0.94))
             )
 
-            // Crisp specular glint on foreground caps
             if da > 0.55 {
                 let glintR = capR * 0.38
                 let gx = node.x - capR * 0.24
                 let gy = node.y - capR * 0.24
                 context.fill(
                     Path(ellipseIn: CGRect(x: gx - glintR, y: gy - glintR, width: glintR * 2, height: glintR * 2)),
-                    with: .color(pal.color(pal.ivory, alpha: da * 0.72))
+                    with: .color(pal.color(pal.specular, alpha: da * 0.78))
                 )
             }
         }
@@ -356,16 +391,15 @@ public struct KineticBreathingCanvasView: View {
         maxGlowR: Double,
         expansion: Double,
         time: Double,
-        isComplete: Bool,
+        completionBlend: Double,
         strokeScale: CGFloat,
         pal: Palette
     ) {
         let baseR = safeR * (0.38 + 0.62 * expansion)
-        let rxGlobal = sin(time * 0.25) * 0.38
+        let globalRot = KineticRotation3D(rx: sin(time * 0.25) * 0.38, ry: 0)
         let ryGlobal = time * 0.36
 
-        // Ethereal radial bloom
-        let glowR = min(maxGlowR, baseR * 1.24)
+        let glowR = min(maxGlowR, max(2.0, baseR * 1.24))
         let coreGrad = Gradient(stops: [
             .init(color: pal.color(pal.ochre, alpha: (pal.isDark ? 0.42 : 0.24) + 0.18 * expansion), location: 0.0),
             .init(color: pal.color(pal.sage, alpha: 0.20 + 0.14 * expansion), location: 0.46),
@@ -374,7 +408,7 @@ public struct KineticBreathingCanvasView: View {
         ])
         context.fill(
             Path(ellipseIn: CGRect(x: center.x - glowR, y: center.y - glowR, width: glowR * 2, height: glowR * 2)),
-            with: .radialGradient(coreGrad, center: center, startRadius: 2, endRadius: glowR)
+            with: .radialGradient(coreGrad, center: center, startRadius: 1, endRadius: glowR)
         )
 
         struct RibbonSeg {
@@ -388,7 +422,7 @@ public struct KineticBreathingCanvasView: View {
             let toneIndex: Int
         }
 
-        let steps = isCompactPreview ? 28 : 40
+        let steps = isCompactPreview ? 26 : 36
         let rings = KineticBreathingGeometry.fluidRings
         var segments: [RibbonSeg] = []
         segments.reserveCapacity(rings.count * steps)
@@ -399,6 +433,11 @@ public struct KineticBreathingCanvasView: View {
             let shellFactor = 0.66 + (Double(ring.shellIndex) / Double(max(1, rings.count - 1))) * (0.14 + 0.26 * expansion)
             let shellR = baseR * shellFactor
             let phaseRot = time * ring.speed
+            let ringRot = KineticRotation3D(
+                rx: ring.tiltX + expansion * 0.34,
+                ry: ryGlobal + Double(ring.shellIndex) * 0.22,
+                rz: ring.tiltZ
+            )
             var pts: [ProjectedKineticPoint] = []
             pts.reserveCapacity(steps + 1)
 
@@ -406,12 +445,7 @@ public struct KineticBreathingCanvasView: View {
                 let angle = (Double(s) / Double(steps)) * Double.pi * 2.0 + phaseRot
                 let wave = 1.0 + sin(angle * 3.0 + time * 1.35 + Double(ring.shellIndex)) * (0.04 + 0.05 * expansion)
                 let raw = KineticPoint3D(cos(angle) * wave, sin(angle) * wave, 0.0)
-                let tilted = raw.rotated(
-                    rx: ring.tiltX + expansion * 0.34,
-                    ry: ryGlobal + Double(ring.shellIndex) * 0.22,
-                    rz: ring.tiltZ
-                )
-                let final3 = tilted.rotated(rx: rxGlobal, ry: 0)
+                let final3 = globalRot.apply(to: ringRot.apply(to: raw))
                 pts.append(KineticBreathingGeometry.project(final3, center: center, radius: shellR))
             }
 
@@ -435,9 +469,8 @@ public struct KineticBreathingCanvasView: View {
         segments.sort { $0.depth < $1.depth }
         for seg in segments {
             let da = min(1.0, max(0.10, (seg.depth + 1.15) / 2.10))
-            let rgb = isComplete
-                ? pal.ochre
-                : (seg.toneIndex == 0 ? pal.sage : (seg.toneIndex == 1 ? pal.ochre : pal.terra))
+            let baseRgb = seg.toneIndex == 0 ? pal.sage : (seg.toneIndex == 1 ? pal.ochre : pal.terra)
+            let rgb = pal.blend(baseRgb, toward: pal.ochre, amount: completionBlend)
             var path = Path()
             path.move(to: CGPoint(x: seg.a.x, y: seg.a.y))
             path.addLine(to: CGPoint(x: seg.c.x, y: seg.c.y))
@@ -460,9 +493,8 @@ public struct KineticBreathingCanvasView: View {
         dots.sort { $0.pt.z < $1.pt.z }
         for dot in dots {
             let da = dot.pt.depthAlpha
-            let rgb = isComplete
-                ? pal.ochre
-                : (dot.toneIndex == 0 ? pal.sage : (dot.toneIndex == 1 ? pal.ochre : pal.terra))
+            let baseRgb = dot.toneIndex == 0 ? pal.sage : (dot.toneIndex == 1 ? pal.ochre : pal.terra)
+            let rgb = pal.blend(baseRgb, toward: pal.ochre, amount: completionBlend)
             let r = CGFloat(1.4 + da * 2.2) * strokeScale
             if !isCompactPreview, da > 0.65 {
                 let haloR = r * 2.2
@@ -477,7 +509,6 @@ public struct KineticBreathingCanvasView: View {
             )
         }
 
-        // Luminous breathing heart orb + delicate iris ring
         let seedR = CGFloat(4.0 + 5.5 * expansion) * strokeScale
         context.fill(
             Path(ellipseIn: CGRect(x: center.x - seedR, y: center.y - seedR, width: seedR * 2, height: seedR * 2)),
@@ -486,7 +517,7 @@ public struct KineticBreathingCanvasView: View {
         let irisR = seedR * 1.9
         context.stroke(
             Path(ellipseIn: CGRect(x: center.x - irisR, y: center.y - irisR, width: irisR * 2, height: irisR * 2)),
-            with: .color(pal.color(pal.ivory, alpha: 0.24 + 0.28 * expansion)),
+            with: .color(pal.color(pal.inkAccent, alpha: 0.24 + 0.28 * expansion)),
             style: StrokeStyle(lineWidth: 1.0 * strokeScale)
         )
     }
@@ -500,16 +531,17 @@ public struct KineticBreathingCanvasView: View {
         maxGlowR: Double,
         expansion: Double,
         time: Double,
-        isComplete: Bool,
+        completionBlend: Double,
         strokeScale: CGFloat,
         pal: Palette
     ) {
         let currentR = safeR * (0.35 + 0.65 * expansion)
-        let rx = sin(time * 0.24) * 0.36 + 0.16
-        let ry = time * 0.38 + expansion * 0.52
+        let globalRot = KineticRotation3D(
+            rx: sin(time * 0.24) * 0.36 + 0.16,
+            ry: time * 0.38 + expansion * 0.52
+        )
 
-        // Bounded soft seed heart glow
-        let glowR = min(maxGlowR, currentR * 1.15)
+        let glowR = min(maxGlowR, max(2.0, currentR * 1.15))
         let coreGrad = Gradient(stops: [
             .init(color: pal.color(pal.ochre, alpha: (pal.isDark ? 0.36 : 0.22) + 0.16 * expansion), location: 0.0),
             .init(color: pal.color(pal.sage, alpha: 0.14 + 0.14 * expansion), location: 0.52),
@@ -517,25 +549,37 @@ public struct KineticBreathingCanvasView: View {
         ])
         context.fill(
             Path(ellipseIn: CGRect(x: center.x - glowR, y: center.y - glowR, width: glowR * 2, height: glowR * 2)),
-            with: .radialGradient(coreGrad, center: center, startRadius: 2, endRadius: glowR)
+            with: .radialGradient(coreGrad, center: center, startRadius: 1, endRadius: glowR)
         )
 
         let seeds = KineticBreathingGeometry.fibonacciSeeds
         var projected: [(pt: ProjectedKineticPoint, tone: Int, idx: Int)] = []
         projected.reserveCapacity(seeds.count)
 
+        let twistScale = (1.0 - expansion) * 1.05
         for (idx, seed) in seeds.enumerated() {
             let harmonic = 1.0 + sin(seed.latitude * 4.0 - time * 1.85) * cos(seed.longitude * 2.0 + time * 0.85) * (0.035 + 0.085 * expansion)
-            let twist = (seed.normalizedIndex - 0.5) * (1.0 - expansion) * 1.05
-            let r3 = seed.base.rotated(rx: 0, ry: twist).rotated(rx: rx, ry: ry)
+            let twist = (seed.normalizedIndex - 0.5) * twistScale
+            let twisted: KineticPoint3D
+            if abs(twist) > 0.0001 {
+                let ct = cos(twist), st = sin(twist)
+                twisted = KineticPoint3D(
+                    seed.base.x * ct + seed.base.z * st,
+                    seed.base.y,
+                    -seed.base.x * st + seed.base.z * ct
+                )
+            } else {
+                twisted = seed.base
+            }
+            let r3 = globalRot.apply(to: twisted)
             let pt = KineticBreathingGeometry.project(r3, center: center, radius: currentR * harmonic)
             projected.append((pt, seed.toneIndex, idx))
         }
 
-        // Golden-ratio spiral parastichy filaments (13-step and 21-step) emerging as the sphere blooms
         let threadBaseAlpha = 0.08 + 0.34 * expansion
         let strideStep = isCompactPreview ? 3 : 2
-        for (parastichyStep, rgb, lw) in [(13, pal.sage, CGFloat(0.95)), (21, pal.ochre, CGFloat(0.75))] {
+        for (parastichyStep, baseRgb, lw) in [(13, pal.sage, CGFloat(0.95)), (21, pal.ochre, CGFloat(0.75))] {
+            let rgb = pal.blend(baseRgb, toward: pal.ochre, amount: completionBlend)
             var i = 0
             while i < projected.count - parastichyStep {
                 let a = projected[i].pt
@@ -548,7 +592,7 @@ public struct KineticBreathingCanvasView: View {
                     line.addLine(to: CGPoint(x: c.x, y: c.y))
                     context.stroke(
                         line,
-                        with: .color(pal.color(isComplete ? pal.ochre : rgb, alpha: da * threadBaseAlpha)),
+                        with: .color(pal.color(rgb, alpha: da * threadBaseAlpha)),
                         style: StrokeStyle(lineWidth: lw * strokeScale, lineCap: .round)
                     )
                 }
@@ -556,13 +600,11 @@ public struct KineticBreathingCanvasView: View {
             }
         }
 
-        // Depth-sorted luminous golden seeds with foreground bokeh halos
         let sorted = projected.sorted { $0.pt.z < $1.pt.z }
         for item in sorted {
             let da = item.pt.depthAlpha
-            let rgb = isComplete
-                ? pal.ochre
-                : (item.tone == 0 ? pal.sage : (item.tone == 1 ? pal.ochre : pal.terra))
+            let baseRgb = item.tone == 0 ? pal.sage : (item.tone == 1 ? pal.ochre : pal.terra)
+            let rgb = pal.blend(baseRgb, toward: pal.ochre, amount: completionBlend)
             let dotR = CGFloat((1.05 + da * 2.35) * (0.76 + 0.44 * expansion)) * strokeScale
 
             if !isCompactPreview, da > 0.68, item.idx % 4 == 0 {
@@ -582,7 +624,7 @@ public struct KineticBreathingCanvasView: View {
                 let glintR = dotR * 0.42
                 context.fill(
                     Path(ellipseIn: CGRect(x: item.pt.x - glintR, y: item.pt.y - glintR, width: glintR * 2, height: glintR * 2)),
-                    with: .color(pal.color(pal.ivory, alpha: da * 0.78))
+                    with: .color(pal.color(pal.specular, alpha: da * 0.80))
                 )
             }
         }
@@ -597,18 +639,19 @@ public struct KineticBreathingCanvasView: View {
         maxGlowR: Double,
         expansion: Double,
         time: Double,
-        isComplete: Bool,
+        completionBlend: Double,
         strokeScale: CGFloat,
         pal: Palette
     ) {
-        let samples = isCompactPreview ? 130 : 210
+        let samples = isCompactPreview ? 96 : 160
         let currentR = safeR * (0.44 + 0.56 * expansion)
-        let rx = sin(time * 0.26) * 0.52 + 0.34
-        let ry = time * 0.40
-        let rz = cos(time * 0.20) * 0.24
+        let rot = KineticRotation3D(
+            rx: sin(time * 0.26) * 0.52 + 0.34,
+            ry: time * 0.40,
+            rz: cos(time * 0.20) * 0.24
+        )
 
-        // Bounded sculptural glow
-        let glowR = min(maxGlowR, currentR * 1.15)
+        let glowR = min(maxGlowR, max(2.0, currentR * 1.15))
         let coreGrad = Gradient(stops: [
             .init(color: pal.color(pal.ochre, alpha: (pal.isDark ? 0.30 : 0.18) + 0.18 * expansion), location: 0.0),
             .init(color: pal.color(pal.sage, alpha: 0.14 + 0.12 * expansion), location: 0.56),
@@ -616,7 +659,7 @@ public struct KineticBreathingCanvasView: View {
         ])
         context.fill(
             Path(ellipseIn: CGRect(x: center.x - glowR, y: center.y - glowR, width: glowR * 2, height: glowR * 2)),
-            with: .radialGradient(coreGrad, center: center, startRadius: 2, endRadius: glowR)
+            with: .radialGradient(coreGrad, center: center, startRadius: 1, endRadius: glowR)
         )
 
         let strands: [(offset: Double, rgb: (Double, Double, Double), widthScale: CGFloat)] = [
@@ -638,6 +681,7 @@ public struct KineticBreathingCanvasView: View {
         segments.reserveCapacity(strands.count * samples)
 
         for (sIdx, strand) in strands.enumerated() {
+            let blendedRgb = pal.blend(strand.rgb, toward: pal.ochre, amount: completionBlend)
             var pts: [ProjectedKineticPoint] = []
             pts.reserveCapacity(samples + 1)
 
@@ -648,9 +692,7 @@ public struct KineticBreathingCanvasView: View {
                     strandOffset: strand.offset,
                     time: time,
                     expansion: expansion,
-                    rx: rx,
-                    ry: ry,
-                    rz: rz
+                    rotation: rot
                 )
                 pts.append(KineticBreathingGeometry.project(p3, center: center, radius: currentR))
             }
@@ -659,13 +701,14 @@ public struct KineticBreathingCanvasView: View {
                 let rawPos = (Double(i) / Double(samples)) - time * 0.16 - Double(sIdx) * 0.33
                 let tPos = (rawPos.truncatingRemainder(dividingBy: 1.0) + 1.0).truncatingRemainder(dividingBy: 1.0)
                 let wave = max(0.0, cos((tPos - 0.5) * Double.pi * 2.0))
-                let pulse = pow(wave, 6.0)
+                let w3 = wave * wave * wave
+                let pulse = w3 * w3
                 segments.append(
                     KnotSeg(
                         a: pts[i],
                         c: pts[i + 1],
                         depth: (pts[i].z + pts[i + 1].z) * 0.5,
-                        rgb: isComplete ? pal.ochre : strand.rgb,
+                        rgb: blendedRgb,
                         widthScale: strand.widthScale,
                         pulse: pulse
                     )
@@ -693,7 +736,7 @@ public struct KineticBreathingCanvasView: View {
             }
 
             let strokeColor = seg.pulse > 0.55
-                ? pal.color(pal.ivory, alpha: min(0.95, alpha))
+                ? pal.color(pal.inkAccent, alpha: min(0.95, alpha))
                 : pal.color(seg.rgb, alpha: alpha)
             context.stroke(
                 path,

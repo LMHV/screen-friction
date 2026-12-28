@@ -29,9 +29,11 @@ public extension HapticsFeedback {
 @MainActor
 public final class SystemHaptics: HapticsFeedback {
     private var engine: CHHapticEngine?
-    private var activePlayer: (any CHHapticPatternPlayer)?
+    private var continuousPlayer: (any CHHapticPatternPlayer)?
+    private var markerPlayer: (any CHHapticPatternPlayer)?
     private var loopTask: Task<Void, Never>?
     private var isCoreHapticsActive = false
+    private var sessionToken: UInt64 = 0
 
     private var inhaleFallback: UIImpactFeedbackGenerator?
     private var holdFallback: UIImpactFeedbackGenerator?
@@ -96,7 +98,10 @@ public final class SystemHaptics: HapticsFeedback {
     public func startBreathingSession(durationSeconds: Int) {
         stopBreathingSession()
 
+        sessionToken &+= 1
+        let token = sessionToken
         let clampedDuration = Double(CountdownModel.clampSeconds(durationSeconds))
+
         guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else {
             generator(for: .inhale).prepare()
             generator(for: .hold).prepare()
@@ -108,31 +113,35 @@ public final class SystemHaptics: HapticsFeedback {
             let hapticEngine = try CHHapticEngine()
             hapticEngine.playsHapticsOnly = true
             hapticEngine.isAutoShutdownEnabled = true
-            hapticEngine.resetHandler = { [weak self] in
-                Task { @MainActor [weak self] in
-                    self?.isCoreHapticsActive = false
-                }
-            }
-            hapticEngine.stoppedHandler = { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.isCoreHapticsActive = false
-                }
-            }
+            hapticEngine.resetHandler = Self.makeResetHandler(owner: self, token: token)
+            hapticEngine.stoppedHandler = Self.makeStoppedHandler(owner: self, token: token)
             try hapticEngine.start()
             self.engine = hapticEngine
             self.isCoreHapticsActive = true
 
-            // Schedule consecutive 10 s breathing cycles up to `clampedDuration`.
+            // Anchor cycle timing to a monotonic ContinuousClock instant to prevent drift across long holds.
+            let monotonicClock = ContinuousClock()
+            let sessionStart = monotonicClock.now
+
             loopTask = Task { @MainActor [weak self] in
                 guard let self else { return }
-                var remaining = clampedDuration
-                while !Task.isCancelled, remaining > 0.15 {
-                    let segmentDuration = min(BreathingModel.cycleSeconds, remaining)
+                var scheduledElapsed = 0.0
+                while !Task.isCancelled,
+                      self.sessionToken == token,
+                      self.isCoreHapticsActive,
+                      clampedDuration - scheduledElapsed > 0.15
+                {
+                    let segmentDuration = min(BreathingModel.cycleSeconds, clampedDuration - scheduledElapsed)
                     self.playCyclePattern(duration: segmentDuration)
-                    let sleepNs = UInt64(segmentDuration * 1_000_000_000)
-                    try? await Task.sleep(nanoseconds: sleepNs)
-                    remaining -= segmentDuration
+                    scheduledElapsed += segmentDuration
+                    let nextDeadline = sessionStart.advanced(by: .seconds(scheduledElapsed))
+                    do {
+                        try await monotonicClock.sleep(until: nextDeadline, tolerance: .milliseconds(20))
+                    } catch {
+                        return
+                    }
                 }
+                guard !Task.isCancelled, self.sessionToken == token else { return }
                 self.stopBreathingSession()
             }
         } catch {
@@ -142,13 +151,42 @@ public final class SystemHaptics: HapticsFeedback {
     }
 
     public func stopBreathingSession() {
+        sessionToken &+= 1
         loopTask?.cancel()
         loopTask = nil
         isCoreHapticsActive = false
-        try? activePlayer?.stop(atTime: CHHapticTimeImmediate)
-        activePlayer = nil
+        try? continuousPlayer?.stop(atTime: CHHapticTimeImmediate)
+        continuousPlayer = nil
+        try? markerPlayer?.stop(atTime: CHHapticTimeImmediate)
+        markerPlayer = nil
         engine?.stop(completionHandler: nil)
         engine = nil
+    }
+
+    /// Nonisolated factories prevent Swift 6 from inferring `@MainActor` isolation on Objective-C
+    /// CoreHaptics callbacks that CoreHaptics invokes from an internal background queue.
+    private nonisolated static func makeResetHandler(
+        owner: SystemHaptics,
+        token: UInt64
+    ) -> CHHapticEngine.ResetHandler {
+        { [weak owner] in
+            Task { @MainActor [weak owner] in
+                guard let owner, owner.sessionToken == token else { return }
+                owner.isCoreHapticsActive = false
+            }
+        }
+    }
+
+    private nonisolated static func makeStoppedHandler(
+        owner: SystemHaptics,
+        token: UInt64
+    ) -> CHHapticEngine.StoppedHandler {
+        { [weak owner] _ in
+            Task { @MainActor [weak owner] in
+                guard let owner, owner.sessionToken == token else { return }
+                owner.isCoreHapticsActive = false
+            }
+        }
     }
 
     private func playCyclePattern(duration: Double) {
@@ -156,22 +194,19 @@ public final class SystemHaptics: HapticsFeedback {
         let safeDuration = max(0.25, min(BreathingModel.cycleSeconds, duration))
 
         do {
-            var events: [CHHapticEvent] = []
-            var curves: [CHHapticParameterCurve] = []
-
-            // 1. Continuous breath body spanning this cycle (clamped to remaining pause duration)
-            let continuous = CHHapticEvent(
+            // 1. Continuous breath body:
+            //    - `.hapticIntensityControl` is MULTIPLICATIVE (`1.0 * curve`).
+            //    - `.hapticSharpnessControl` is ADDITIVE (`0.0 + curve`), so base sharpness MUST be `0.0`.
+            let continuousEvent = CHHapticEvent(
                 eventType: .hapticContinuous,
                 parameters: [
                     CHHapticEventParameter(parameterID: .hapticIntensity, value: 1.0),
-                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 1.0),
+                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.0),
                 ],
                 relativeTime: 0,
                 duration: safeDuration
             )
-            events.append(continuous)
 
-            // Intensity curve: 0s(0.22) -> 2s(0.58) -> 4s(0.88) -> 5s(0.48) -> 6s(0.76) -> 8s(0.42) -> 10s(0.12)
             let rawIntensityPoints: [(Double, Float)] = [
                 (0.0, 0.22),
                 (1.2, 0.44),
@@ -185,16 +220,6 @@ public final class SystemHaptics: HapticsFeedback {
                 (9.0, 0.24),
                 (10.0, 0.10),
             ]
-            let intensityControlPoints = Self.clippedControlPoints(rawIntensityPoints, maxTime: safeDuration)
-            curves.append(
-                CHHapticParameterCurve(
-                    parameterID: .hapticIntensityControl,
-                    controlPoints: intensityControlPoints,
-                    relativeTime: 0
-                )
-            )
-
-            // Sharpness curve: rises gently into peak inhale, softens deeply on exhale
             let rawSharpnessPoints: [(Double, Float)] = [
                 (0.0, 0.18),
                 (4.0, 0.55),
@@ -202,23 +227,35 @@ public final class SystemHaptics: HapticsFeedback {
                 (6.0, 0.46),
                 (10.0, 0.12),
             ]
-            let sharpnessControlPoints = Self.clippedControlPoints(rawSharpnessPoints, maxTime: safeDuration)
-            curves.append(
+
+            let continuousCurves = [
+                CHHapticParameterCurve(
+                    parameterID: .hapticIntensityControl,
+                    controlPoints: Self.clippedControlPoints(rawIntensityPoints, maxTime: safeDuration),
+                    relativeTime: 0
+                ),
                 CHHapticParameterCurve(
                     parameterID: .hapticSharpnessControl,
-                    controlPoints: sharpnessControlPoints,
+                    controlPoints: Self.clippedControlPoints(rawSharpnessPoints, maxTime: safeDuration),
                     relativeTime: 0
-                )
-            )
+                ),
+            ]
 
-            // Crisp gentle tactile marker right at inhale start, peak hold (4 s), and exhale release (6 s)
+            let bodyPattern = try CHHapticPattern(events: [continuousEvent], parameterCurves: continuousCurves)
+            try? continuousPlayer?.stop(atTime: CHHapticTimeImmediate)
+            let bodyPlayer = try engine.makePlayer(with: bodyPattern)
+            continuousPlayer = bodyPlayer
+            try bodyPlayer.start(atTime: CHHapticTimeImmediate)
+
+            // 2. Separate transient phase markers so the continuous parameter curves never attenuate or sharpen them.
             let markers: [(Double, Float, Float)] = [
                 (0.02, 0.62, 0.35),
                 (4.0, 0.74, 0.52),
                 (6.0, 0.68, 0.28),
             ]
-            for (time, intensity, sharpness) in markers where time < safeDuration - 0.08 {
-                events.append(
+            let markerEvents = markers
+                .filter { $0.0 < safeDuration - 0.08 }
+                .map { time, intensity, sharpness in
                     CHHapticEvent(
                         eventType: .hapticTransient,
                         parameters: [
@@ -227,14 +264,16 @@ public final class SystemHaptics: HapticsFeedback {
                         ],
                         relativeTime: time
                     )
-                )
-            }
+                }
 
-            let pattern = try CHHapticPattern(events: events, parameterCurves: curves)
-            try? activePlayer?.stop(atTime: CHHapticTimeImmediate)
-            let player = try engine.makePlayer(with: pattern)
-            activePlayer = player
-            try player.start(atTime: CHHapticTimeImmediate)
+            try? markerPlayer?.stop(atTime: CHHapticTimeImmediate)
+            markerPlayer = nil
+            if !markerEvents.isEmpty {
+                let markersPattern = try CHHapticPattern(events: markerEvents, parameterCurves: [])
+                let mPlayer = try engine.makePlayer(with: markersPattern)
+                markerPlayer = mPlayer
+                try mPlayer.start(atTime: CHHapticTimeImmediate)
+            }
         } catch {
             isCoreHapticsActive = false
         }
@@ -244,12 +283,32 @@ public final class SystemHaptics: HapticsFeedback {
         _ points: [(Double, Float)],
         maxTime: Double
     ) -> [CHHapticParameterCurve.ControlPoint] {
-        var result: [CHHapticParameterCurve.ControlPoint] = []
-        for (time, value) in points where time <= maxTime {
-            result.append(CHHapticParameterCurve.ControlPoint(relativeTime: time, value: value))
+        guard !points.isEmpty else {
+            return [CHHapticParameterCurve.ControlPoint(relativeTime: 0, value: 0.35)]
         }
+
+        var result: [CHHapticParameterCurve.ControlPoint] = []
+        for idx in points.indices {
+            let (time, value) = points[idx]
+            if time <= maxTime {
+                result.append(CHHapticParameterCurve.ControlPoint(relativeTime: time, value: value))
+            } else {
+                // Linearly interpolate exact endpoint value at `maxTime` for partial cycles.
+                if idx > 0 {
+                    let (prevTime, prevValue) = points[idx - 1]
+                    if prevTime < maxTime {
+                        let span = max(0.0001, time - prevTime)
+                        let fraction = Float((maxTime - prevTime) / span)
+                        let interpolated = prevValue + (value - prevValue) * fraction
+                        result.append(CHHapticParameterCurve.ControlPoint(relativeTime: maxTime, value: interpolated))
+                    }
+                }
+                break
+            }
+        }
+
         if result.isEmpty {
-            result.append(CHHapticParameterCurve.ControlPoint(relativeTime: 0, value: 0.35))
+            result.append(CHHapticParameterCurve.ControlPoint(relativeTime: 0, value: points[0].1))
         }
         if let last = result.last, last.relativeTime < maxTime {
             result.append(CHHapticParameterCurve.ControlPoint(relativeTime: maxTime, value: last.value))
