@@ -251,6 +251,7 @@ private struct PauseCountdownContentView: View {
     let router: FrictionRouter
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         let breathing = BreathingModel.snapshot(
@@ -263,22 +264,26 @@ private struct PauseCountdownContentView: View {
             ThresholdBackdrop()
 
             GeometryReader { proxy in
-                let sphereHeight: CGFloat = proxy.size.height < 730 ? 176 : 216
+                let sphereHeight: CGFloat = proxy.size.height < 730 ? 168 : 208
 
                 ScrollView(showsIndicators: false) {
-                    VStack(spacing: 14) {
-                        minimalTopBar(breathing: breathing)
+                    VStack(spacing: 12) {
+                        centeredTopHeader
 
                         if guidedBreathingEnabled {
-                            KineticBreathingCanvasView(
-                                style: breathingStyle,
-                                startedAt: session.startedAt,
-                                holdSeconds: session.holdSeconds,
-                                isEmergency: session.isEmergency,
-                                isCompactPreview: false
-                            )
-                            .frame(maxWidth: .infinity)
-                            .frame(height: sphereHeight)
+                            VStack(spacing: 6) {
+                                centeredBreathingCue(breathing: breathing)
+
+                                KineticBreathingCanvasView(
+                                    style: breathingStyle,
+                                    startedAt: session.startedAt,
+                                    holdSeconds: session.holdSeconds,
+                                    isEmergency: session.isEmergency,
+                                    isCompactPreview: false
+                                )
+                                .frame(maxWidth: .infinity)
+                                .frame(height: sphereHeight)
+                            }
                         } else {
                             ThresholdEmblem(isBreathing: false, size: 72)
                                 .padding(.vertical, 16)
@@ -298,19 +303,16 @@ private struct PauseCountdownContentView: View {
             }
         }
         .onAppear {
-            if !snapshot.isReady {
-                router.handleBreathingSessionAppear(sessionID: session.id)
-                if guidedBreathingEnabled, !breathing.isComplete {
-                    router.handleBreathingPhaseChanged(
-                        sessionID: session.id,
-                        phaseIndex: breathing.phaseIndex,
-                        phase: breathing.phase
-                    )
-                }
-            }
+            syncBreathingHaptics(for: scenePhase)
         }
         .onDisappear {
             router.handleBreathingSessionDisappear(sessionID: session.id)
+        }
+        .onChange(of: scenePhase, initial: false) { _, newPhase in
+            syncBreathingHaptics(for: newPhase)
+        }
+        .onChange(of: guidedBreathingEnabled, initial: false) { _, _ in
+            syncBreathingHaptics(for: scenePhase)
         }
         .onChange(of: snapshot.isReady, initial: true) { _, isReady in
             if isReady {
@@ -318,7 +320,7 @@ private struct PauseCountdownContentView: View {
             }
         }
         .onChange(of: breathing.phaseIndex, initial: false) { _, newPhaseIndex in
-            guard guidedBreathingEnabled, !snapshot.isReady, !breathing.isComplete else {
+            guard scenePhase == .active, guidedBreathingEnabled, !snapshot.isReady, !breathing.isComplete else {
                 return
             }
             router.handleBreathingPhaseChanged(
@@ -329,72 +331,60 @@ private struct PauseCountdownContentView: View {
         }
     }
 
-    private func minimalTopBar(breathing: BreathingSnapshot) -> some View {
-        let isBreathActive = !snapshot.isReady && !breathing.isComplete
-        let cueTint = isBreathActive ? breathPhaseTint(for: breathing.phase) : ThresholdTheme.accentOchre
-        let cueLabel = isBreathActive ? breathing.phase.label : "Listo"
-        let cueAccessibility = isBreathActive ? breathing.phase.accessibilityCue : "Pausa completada"
+    private func syncBreathingHaptics(for phase: ScenePhase) {
+        guard phase == .active, !snapshot.isReady, guidedBreathingEnabled else {
+            router.handleBreathingSessionInactive(sessionID: session.id)
+            return
+        }
+        let currentNow = Date()
+        let elapsed = max(0, currentNow.timeIntervalSince(session.startedAt))
+        let currentBreath = BreathingModel.snapshot(
+            startedAt: session.startedAt,
+            now: currentNow,
+            durationSeconds: session.holdSeconds
+        )
+        router.handleBreathingSessionActive(sessionID: session.id, elapsedSeconds: elapsed)
+        if !currentBreath.isComplete {
+            router.handleBreathingPhaseChanged(
+                sessionID: session.id,
+                phaseIndex: currentBreath.phaseIndex,
+                phase: currentBreath.phase
+            )
+        }
+    }
 
-        return HStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Text("\(session.appName.uppercased()) · \(headerModeLabel)")
-                    .font(ThresholdTheme.microLabelFont())
-                    .tracking(1.8)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .foregroundStyle(ThresholdTheme.inkSecondary)
+    private var centeredTopHeader: some View {
+        HStack(spacing: 8) {
+            Text("\(session.appName.uppercased()) · \(headerModeLabel)")
+                .font(ThresholdTheme.microLabelFont())
+                .tracking(1.8)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .foregroundStyle(ThresholdTheme.inkSecondary)
 
-                if session.isPreview {
-                    ThresholdPill("PRUEBA", tint: ThresholdTheme.accentSage)
-                }
-            }
-
-            Spacer(minLength: 8)
-
-            if guidedBreathingEnabled {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(cueTint)
-                        .frame(width: 6, height: 6)
-                        .accessibilityHidden(true)
-
-                    Text(cueLabel)
-                        .font(.system(size: 13.5, weight: .medium, design: .serif))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundStyle(ThresholdTheme.inkPrimary)
-                        .contentTransition(.opacity)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 5)
-                .background(
-                    Capsule()
-                        .fill(ThresholdTheme.bgCard.opacity(0.88))
-                )
-                .overlay(
-                    Capsule()
-                        .stroke(cueTint.opacity(0.35), lineWidth: 1)
-                )
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: cueLabel)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(cueAccessibility)
+            if session.isPreview {
+                ThresholdPill("PRUEBA", tint: ThresholdTheme.accentSage)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .center)
         .padding(.top, 4)
     }
 
-    private func breathPhaseTint(for phase: BreathingPhase) -> Color {
-        if session.isEmergency {
-            return ThresholdTheme.accentTerracotta
-        }
-        switch phase {
-        case .inhale:
-            return ThresholdTheme.accentSage
-        case .hold:
-            return ThresholdTheme.accentOchre
-        case .exhale:
-            return ThresholdTheme.accentSage
-        }
+    private func centeredBreathingCue(breathing: BreathingSnapshot) -> some View {
+        let isBreathActive = !snapshot.isReady && !breathing.isComplete
+        let cueLabel = isBreathActive ? breathing.phase.label : "Listo"
+        let cueAccessibility = isBreathActive ? breathing.phase.accessibilityCue : "Pausa completada"
+
+        return Text(cueLabel)
+            .font(.system(size: 20, weight: .regular, design: .serif))
+            .tracking(0.4)
+            .lineLimit(1)
+            .foregroundStyle(isBreathActive ? ThresholdTheme.inkPrimary : ThresholdTheme.accentOchre)
+            .contentTransition(.opacity)
+            .frame(height: 26, alignment: .center)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: cueLabel)
+            .accessibilityLabel(cueAccessibility)
     }
 
     private var cardStack: some View {

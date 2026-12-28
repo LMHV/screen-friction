@@ -27,14 +27,29 @@ private final class MockHaptics: HapticsFeedback {
     private(set) var enterCount = 0
     private(set) var breathingCues: [BreathingPhase] = []
     private(set) var startedBreathingDurations: [Int] = []
+    private(set) var startedBreathingOffsets: [Double] = []
     private(set) var stoppedBreathingCount = 0
+    private(set) var diagnosticPulseCount = 0
+    var diagnosticResult = HapticDiagnosticResult(
+        supportsCoreHaptics: true,
+        coreHapticsSucceeded: true,
+        isLowPowerModeEnabled: false,
+        errorSummary: nil
+    )
 
     func playReadyTick() { readyCount += 1 }
     func playCancelImpact() { cancelCount += 1 }
     func playEnterSuccess() { enterCount += 1 }
     func playBreathingCue(for phase: BreathingPhase) { breathingCues.append(phase) }
-    func startBreathingSession(durationSeconds: Int) { startedBreathingDurations.append(durationSeconds) }
+    func startBreathingSession(durationSeconds: Int, initialElapsedSeconds: Double) {
+        startedBreathingDurations.append(durationSeconds)
+        startedBreathingOffsets.append(initialElapsedSeconds)
+    }
     func stopBreathingSession() { stoppedBreathingCount += 1 }
+    func runDiagnosticPulse() -> HapticDiagnosticResult {
+        diagnosticPulseCount += 1
+        return diagnosticResult
+    }
 }
 
 private final class MockOvertimeAlerts: OvertimeAlertScheduling, @unchecked Sendable {
@@ -842,5 +857,75 @@ final class FrictionRouterTests: XCTestCase {
         XCTAssertTrue(h.router.saveApp(relaxed))
         h.router.revokePass(key: "binance")
         XCTAssertTrue(h.router.activeCooldowns().isEmpty)
+    }
+
+    @MainActor
+    func testBreathingHapticsScenePhaseLifecycleOffsetAndDiagnosticPulse() {
+        let h = Self.makeHarness()
+        defer { h.cleanup() }
+
+        let session = h.router.startPreviewPause(for: "Binance")
+        // Becoming active 0.4s after session start forwards elapsed offset and is idempotent on repeat calls
+        h.router.handleBreathingSessionActive(sessionID: session.id, elapsedSeconds: 0.4)
+        h.router.handleBreathingSessionActive(sessionID: session.id, elapsedSeconds: 0.8)
+        XCTAssertEqual(h.haptics.startedBreathingDurations, [session.holdSeconds])
+        XCTAssertEqual(h.haptics.startedBreathingOffsets.count, 1)
+        XCTAssertEqual(h.haptics.startedBreathingOffsets[0], 0.4, accuracy: 0.001)
+
+        // Going inactive stops haptics; returning active resumes phase-locked to updated elapsed time
+        h.router.handleBreathingSessionInactive(sessionID: session.id)
+        XCTAssertEqual(h.haptics.stoppedBreathingCount, 1)
+        h.router.handleBreathingSessionActive(sessionID: session.id, elapsedSeconds: 3.2)
+        XCTAssertEqual(h.haptics.startedBreathingDurations.count, 2)
+        XCTAssertEqual(h.haptics.startedBreathingOffsets.last ?? 0, 3.2, accuracy: 0.001)
+
+        // Diagnostic pulse delegates to haptics engine
+        let diag = h.router.runHapticDiagnosticPulse()
+        XCTAssertTrue(diag.coreHapticsSucceeded)
+        XCTAssertEqual(h.haptics.diagnosticPulseCount, 1)
+    }
+
+    @MainActor
+    func testResetStoredActivityDataRespectsAllFourStrictModeStates() async {
+        // Sunday 2026-12-27 10:30 UTC (weekday 1, minute 630)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let sunday1030 = calendar.date(from: DateComponents(year: 2026, month: 12, day: 27, hour: 10, minute: 30))!
+        let h = Self.makeHarness(startDate: sunday1030)
+        defer { h.cleanup() }
+
+        // Enable combined mode: Sunday 10:00–12:00 weekly window OR 30 min cooldown
+        let lock = SettingsLockConfig(
+            isEnabled: true,
+            mode: .windowOrCooldown,
+            weekdays: [1],
+            startMinuteOfDay: 10 * 60,
+            endMinuteOfDay: 12 * 60,
+            cooldownDelayMinutes: 30,
+            unlockWindowMinutes: 15
+        )
+        XCTAssertTrue(h.router.saveSettingsLock(lock))
+
+        // 1. Inside scheduled window (.unlocked(.scheduledWindow)) -> reset allowed
+        h.passStore.grantPass(for: "Binance", minutes: 5, at: h.clock.now())
+        XCTAssertTrue(h.router.resetStoredActivityData())
+        XCTAssertFalse(h.passStore.hasActivePass(for: "Binance", at: h.clock.now()))
+
+        // 2. Outside window (.locked) -> reset blocked
+        h.clock.advance(by: 2 * 3600) // Sunday 12:30
+        h.passStore.grantPass(for: "Binance", minutes: 5, at: h.clock.now())
+        XCTAssertFalse(h.router.resetStoredActivityData())
+        XCTAssertTrue(h.passStore.hasActivePass(for: "Binance", at: h.clock.now()))
+
+        // 3. Cooldown ready but not activated (.cooldownReady) -> still blocked
+        await h.router.requestSettingsUnlock()
+        h.clock.advance(by: 31 * 60)
+        XCTAssertEqual(h.router.settingsLockState(), .cooldownReady)
+        XCTAssertFalse(h.router.resetStoredActivityData())
+
+        // 4. Cooldown unlock window active (.unlocked(.cooldownWindow)) -> reset allowed
+        h.router.activateCooldownUnlock()
+        XCTAssertTrue(h.router.resetStoredActivityData())
+        XCTAssertFalse(h.passStore.hasActivePass(for: "Binance", at: h.clock.now()))
     }
 }

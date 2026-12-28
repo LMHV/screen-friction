@@ -286,6 +286,13 @@ public final class FrictionRouter {
     // MARK: - User Actions & Lifecycle
 
     public func handleBreathingSessionAppear(sessionID: UUID) {
+        handleBreathingSessionActive(sessionID: sessionID, elapsedSeconds: 0)
+    }
+
+    public func handleBreathingSessionActive(
+        sessionID: UUID,
+        elapsedSeconds: Double = 0
+    ) {
         guard let session = activeSession,
               session.id == sessionID,
               !session.isHardBlocked,
@@ -293,14 +300,24 @@ public final class FrictionRouter {
         else {
             return
         }
+        guard activeBreathingSessionID != sessionID else { return }
+        let clampedElapsed = max(0, elapsedSeconds)
+        guard Double(session.holdSeconds) - clampedElapsed > 0.15 else { return }
         activeBreathingSessionID = sessionID
-        haptics.startBreathingSession(durationSeconds: session.holdSeconds)
+        haptics.startBreathingSession(
+            durationSeconds: session.holdSeconds,
+            initialElapsedSeconds: clampedElapsed
+        )
     }
 
-    public func handleBreathingSessionDisappear(sessionID: UUID) {
+    public func handleBreathingSessionInactive(sessionID: UUID) {
         guard activeBreathingSessionID == sessionID else { return }
         activeBreathingSessionID = nil
         haptics.stopBreathingSession()
+    }
+
+    public func handleBreathingSessionDisappear(sessionID: UUID) {
+        handleBreathingSessionInactive(sessionID: sessionID)
     }
 
     public func handleBreathingPhaseChanged(
@@ -897,6 +914,11 @@ public final class FrictionRouter {
 
     public func sendTestNotification(afterSeconds: TimeInterval = 3) async -> Bool {
         await overtimeAlerts.scheduleTestBannerAlert(afterSeconds: afterSeconds)
+    }
+
+    @discardableResult
+    public func runHapticDiagnosticPulse() -> HapticDiagnosticResult {
+        haptics.runDiagnosticPulse()
     }
 
     // MARK: - Private Helpers

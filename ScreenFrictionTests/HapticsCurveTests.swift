@@ -1,0 +1,95 @@
+import XCTest
+@testable import ScreenFriction
+
+final class HapticsCurveTests: XCTestCase {
+    @MainActor
+    func testFullCycleCurveSlicingPreservesAllControlPointsInStrictOrder() {
+        let intensity = SystemHaptics.slicedControlPoints(
+            SystemHaptics.canonicalIntensityCurve,
+            startOffset: 0,
+            duration: BreathingModel.cycleSeconds
+        )
+        XCTAssertEqual(intensity.count, SystemHaptics.canonicalIntensityCurve.count)
+        XCTAssertEqual(intensity.first?.time ?? -1, 0, accuracy: 0.0001)
+        XCTAssertEqual(intensity.last?.time ?? -1, 10.0, accuracy: 0.0001)
+        assertStrictlyAscending(intensity)
+
+        let sharpness = SystemHaptics.slicedControlPoints(
+            SystemHaptics.canonicalSharpnessDeltaCurve,
+            startOffset: 0,
+            duration: BreathingModel.cycleSeconds
+        )
+        XCTAssertEqual(sharpness.count, SystemHaptics.canonicalSharpnessDeltaCurve.count)
+        assertStrictlyAscending(sharpness)
+        for point in sharpness {
+            let effective = SystemHaptics.baseContinuousSharpness + point.value
+            XCTAssertGreaterThanOrEqual(effective, 0.0)
+            XCTAssertLessThanOrEqual(effective, 1.0)
+        }
+    }
+
+    @MainActor
+    func testPartialAndOffsetCurveSlicingLinearlyInterpolatesBothBoundaries() {
+        // Slice [2.0, 5.0] across points (1.2, 0.58) -> (2.6, 0.82) -> (4.0, 0.98) -> (4.35, 0.55) -> (5.0, 0.68)
+        let sliced = SystemHaptics.slicedControlPoints(
+            SystemHaptics.canonicalIntensityCurve,
+            startOffset: 2.0,
+            duration: 3.0
+        )
+        XCTAssertGreaterThanOrEqual(sliced.count, 2)
+        XCTAssertEqual(sliced.first?.time ?? -1, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(sliced.last?.time ?? -1, 3.0, accuracy: 0.0001)
+        assertStrictlyAscending(sliced)
+
+        let expectedStart = Float(0.58 + (0.82 - 0.58) * ((2.0 - 1.2) / (2.6 - 1.2)))
+        XCTAssertEqual(sliced.first?.value ?? 0, expectedStart, accuracy: 0.001)
+        XCTAssertEqual(sliced.last?.value ?? 0, 0.68, accuracy: 0.001)
+
+        // Short 0.4 s tail slice near end of cycle still has >= 2 strictly ascending points
+        let tail = SystemHaptics.slicedControlPoints(
+            SystemHaptics.canonicalIntensityCurve,
+            startOffset: 9.6,
+            duration: 0.4
+        )
+        XCTAssertGreaterThanOrEqual(tail.count, 2)
+        XCTAssertEqual(tail.first?.time ?? -1, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(tail.last?.time ?? -1, 0.4, accuracy: 0.0001)
+        assertStrictlyAscending(tail)
+    }
+
+    @MainActor
+    func testSlicedMarkersShiftByStartOffsetAndExcludeOutOfWindowMarkers() {
+        // Full 10s cycle keeps all 3 markers
+        let full = SystemHaptics.slicedMarkers(
+            SystemHaptics.canonicalPhaseMarkers,
+            startOffset: 0,
+            duration: 10.0
+        )
+        XCTAssertEqual(full.count, 3)
+
+        // Starting at 0.35s (e.g. Shortcuts foreground launch delay) drops t=0.02s, shifts 4.0s -> 3.65s and 6.0s -> 5.65s
+        let delayed = SystemHaptics.slicedMarkers(
+            SystemHaptics.canonicalPhaseMarkers,
+            startOffset: 0.35,
+            duration: 9.65
+        )
+        XCTAssertEqual(delayed.count, 2)
+        XCTAssertEqual(delayed[0].time, 3.65, accuracy: 0.001)
+        XCTAssertEqual(delayed[1].time, 5.65, accuracy: 0.001)
+
+        // Short 3.5s hold starting at 0s keeps only initial marker (0.02s)
+        let shortHold = SystemHaptics.slicedMarkers(
+            SystemHaptics.canonicalPhaseMarkers,
+            startOffset: 0,
+            duration: 3.5
+        )
+        XCTAssertEqual(shortHold.count, 1)
+        XCTAssertEqual(shortHold[0].time, 0.02, accuracy: 0.001)
+    }
+
+    private func assertStrictlyAscending(_ points: [HapticCurvePoint]) {
+        for idx in 1..<points.count {
+            XCTAssertLessThan(points[idx - 1].time, points[idx].time)
+        }
+    }
+}
