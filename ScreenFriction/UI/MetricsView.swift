@@ -6,6 +6,7 @@ public struct MetricsView: View {
 
     @State private var period: MetricsPeriod = .week
     @State private var windowOffset: Int = 0
+    @State private var calendarMonthOffset: Int = 0
 
     private struct ChartBarEntry: Identifiable {
         let id: String
@@ -25,9 +26,18 @@ public struct MetricsView: View {
         return cal.date(byAdding: .day, value: windowOffset * period.dayCount, to: today) ?? today
     }
 
+    private var calendarMonthAnchor: Date {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        guard calendarMonthOffset < 0 else { return today }
+        return cal.date(byAdding: .month, value: calendarMonthOffset, to: today) ?? today
+    }
+
     public var body: some View {
         let _ = router.metricsRevision
         let summary = router.metricsSummary(period: period, anchorDate: anchorDate)
+        let streak = router.streakSummary()
+        let calendarData = router.monthlyCalendar(monthAnchor: calendarMonthAnchor)
 
         NavigationStack {
             ZStack {
@@ -37,6 +47,19 @@ public struct MetricsView: View {
                     VStack(spacing: 22) {
                         periodHeader(summary: summary)
                         summaryTicket(summary: summary)
+                        MonthlyCalendarCard(
+                            calendarData: calendarData,
+                            streak: streak,
+                            canGoForward: calendarMonthOffset < 0,
+                            onPreviousMonth: {
+                                calendarMonthOffset -= 1
+                            },
+                            onNextMonth: {
+                                if calendarMonthOffset < 0 {
+                                    calendarMonthOffset += 1
+                                }
+                            }
+                        )
                         dailyChartCard(summary: summary)
                         perAppSection(rows: summary.perAppBreakdown)
                     }

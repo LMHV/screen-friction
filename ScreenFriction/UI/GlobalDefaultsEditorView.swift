@@ -10,6 +10,7 @@ public struct GlobalDefaultsEditorView: View {
     @State private var progressiveStepSeconds: Int
     @State private var maxHoldSeconds: Int
     @State private var passMinutes: Int
+    @State private var cooldownMinutes: Int
     @State private var hasDailyLimit: Bool
     @State private var dailyEntryLimit: Int
     @State private var isEmergencyOnCap: Bool
@@ -42,6 +43,7 @@ public struct GlobalDefaultsEditorView: View {
         _progressiveStepSeconds = State(initialValue: norm.progressiveStepSeconds)
         _maxHoldSeconds = State(initialValue: norm.maxHoldSeconds)
         _passMinutes = State(initialValue: norm.passMinutes)
+        _cooldownMinutes = State(initialValue: norm.cooldownMinutes)
         _hasDailyLimit = State(initialValue: norm.dailyEntryLimit != nil)
         _dailyEntryLimit = State(initialValue: norm.dailyEntryLimit ?? 3)
         _isEmergencyOnCap = State(initialValue: isEmergency)
@@ -93,6 +95,21 @@ public struct GlobalDefaultsEditorView: View {
                             in: 1...60,
                             step: 1
                         )
+                        ThresholdStopSliderRow(
+                            title: "Enfriamiento entre ingresos",
+                            valueText: cooldownMinutes == 0
+                                ? "Sin enfriamiento"
+                                : ThresholdFormatting.durationMinutes(cooldownMinutes),
+                            value: $cooldownMinutes,
+                            stops: GlobalRuleDefaults.cooldownStops,
+                            tint: cooldownMinutes > 0 ? ThresholdTheme.accentOchre : ThresholdTheme.accentSage
+                        )
+                        if cooldownMinutes > 0 {
+                            Text("Al vencer el pase (o cerrar la app), queda bloqueada durante este tiempo.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(ThresholdTheme.inkSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     .listRowBackground(ThresholdTheme.bgCard)
 
@@ -159,6 +176,7 @@ public struct GlobalDefaultsEditorView: View {
                             progressiveStepSeconds: progressiveStepSeconds,
                             maxHoldSeconds: max(baseHoldSeconds, maxHoldSeconds),
                             passMinutes: passMinutes,
+                            cooldownMinutes: cooldownMinutes,
                             dailyEntryLimit: hasDailyLimit ? dailyEntryLimit : nil,
                             capBehavior: cap,
                             overtimeAlertEnabled: overtimeAlertEnabled,

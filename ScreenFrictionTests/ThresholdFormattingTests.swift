@@ -62,4 +62,29 @@ final class ThresholdFormattingTests: XCTestCase {
         let tabs: Set<MainTab> = [.today, .rules, .metrics, .settings]
         XCTAssertEqual(tabs.count, 4)
     }
+
+    func testCooldownFormattingAndDefaultsSummaryWithCooldown() {
+        XCTAssertEqual(ThresholdFormatting.durationMinutes(0), "0 min")
+        XCTAssertEqual(ThresholdFormatting.durationMinutes(15), "15 min")
+        XCTAssertEqual(ThresholdFormatting.durationMinutes(60), "1 h")
+        XCTAssertEqual(ThresholdFormatting.durationMinutes(90), "1 h 30 min")
+        XCTAssertEqual(ThresholdFormatting.shortDurationMinutes(45), "45m")
+        XCTAssertEqual(ThresholdFormatting.shortDurationMinutes(120), "2h")
+        XCTAssertEqual(ThresholdFormatting.shortDurationMinutes(75), "1h 15m")
+        XCTAssertEqual(ThresholdFormatting.remainingClock(seconds: 75), "01:15")
+        XCTAssertEqual(ThresholdFormatting.remainingClock(seconds: 3665), "1:01:05")
+
+        let defaults = GlobalRuleDefaults(
+            baseHoldSeconds: 10,
+            progressiveStepSeconds: 5,
+            passMinutes: 5,
+            cooldownMinutes: 15,
+            overtimeAlertEnabled: true,
+            overtimeAlertMinutes: 5
+        )
+        XCTAssertEqual(
+            ThresholdFormatting.defaultsSummary(for: defaults),
+            "10 s (+5 s) · pase 5 min · enfriamiento 15 min · aviso 5 min"
+        )
+    }
 }

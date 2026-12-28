@@ -6,6 +6,10 @@ struct ScreenFrictionApp: App {
     @State private var selectedTab: MainTab = .today
     @Environment(\.scenePhase) private var scenePhase
 
+    init() {
+        ScreenFrictionNotificationDelegate.shared.install()
+    }
+
     var body: some Scene {
         WindowGroup {
             let _ = router.configRevision

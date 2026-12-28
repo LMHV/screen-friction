@@ -107,4 +107,67 @@ final class PassStoreTests: XCTestCase {
         XCTAssertNil(defaults.data(forKey: "test.passes"))
         XCTAssertTrue(store.revokeAllPasses().isEmpty)
     }
+
+    func testCooldownActivatesAfterPassExpiryPrunesAtBoundaryAndHandlesEarlyCloseReopenAndRevoke() {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        // 5 min pass + 15 min cooldown => pass ends at +300s, cooldown ends at +1200s
+        store.grantPass(for: "Binance", minutes: 5, cooldownMinutes: 15, at: t0)
+
+        // While pass is active, cooldown is not yet active
+        XCTAssertTrue(store.hasActivePass(for: "Binance", at: t0.addingTimeInterval(120)))
+        XCTAssertNil(store.activeCooldownEnd(for: "Binance", at: t0.addingTimeInterval(120)))
+        XCTAssertTrue(store.activeCooldowns(at: t0.addingTimeInterval(120)).isEmpty)
+
+        // Immediately after pass expires (+300s), cooldown is active until +1200s
+        let expectedEnd = t0.addingTimeInterval(1200)
+        XCTAssertFalse(store.hasActivePass(for: "Binance", at: t0.addingTimeInterval(300)))
+        XCTAssertEqual(store.activeCooldownEnd(for: "Binance", at: t0.addingTimeInterval(300)), expectedEnd)
+        XCTAssertEqual(store.activeCooldowns(at: t0.addingTimeInterval(600)).map(\.passKey), ["binance"])
+
+        // Strictly expires at +1200s and prunes backing storage
+        XCTAssertNil(store.activeCooldownEnd(for: "Binance", at: expectedEnd))
+        XCTAssertTrue(store.activeCooldowns(at: expectedEnd).isEmpty)
+
+        // Early close adjusts cooldown to closeTime + 15m; silent reopen restores passExpiry + 15m
+        store.grantPass(for: "Lemon Cash", minutes: 5, cooldownMinutes: 15, at: t0)
+        store.adjustCooldownOnEarlyClose(for: "Lemon Cash", at: t0.addingTimeInterval(60))
+        // After pass expires at +300s, cooldown ends at +60 + 900 = +960s
+        XCTAssertEqual(
+            store.activeCooldownEnd(for: "Lemon Cash", at: t0.addingTimeInterval(300)),
+            t0.addingTimeInterval(960)
+        )
+
+        // Reopen silently before pass expires (+120s) restores full end (+300 + 900 = +1200s)
+        store.restoreCooldownOnSilentReopen(for: "Lemon Cash", at: t0.addingTimeInterval(120))
+        XCTAssertEqual(
+            store.activeCooldownEnd(for: "Lemon Cash", at: t0.addingTimeInterval(300)),
+            t0.addingTimeInterval(1200)
+        )
+
+        // Revoking an active pass early at +60s transitions into immediate cooldown (+60 + 900 = +960s)
+        store.grantPass(for: "Instagram", minutes: 5, cooldownMinutes: 15, at: t0)
+        store.revokePass(for: "Instagram", at: t0.addingTimeInterval(60))
+        XCTAssertFalse(store.hasActivePass(for: "Instagram", at: t0.addingTimeInterval(61)))
+        XCTAssertEqual(
+            store.activeCooldownEnd(for: "Instagram", at: t0.addingTimeInterval(61)),
+            t0.addingTimeInterval(960)
+        )
+
+        // Clear single & clear all
+        store.clearCooldown(key: "instagram")
+        XCTAssertNil(store.activeCooldownEnd(for: "Instagram", at: t0.addingTimeInterval(61)))
+        store.clearAllCooldowns()
+        XCTAssertTrue(store.activeCooldowns(at: t0.addingTimeInterval(300)).isEmpty)
+    }
+
+    func testLegacyStoredPassWithoutCooldownMinutesDecodesCleanly() throws {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let legacyJSON = """
+        {"binance":{"displayName":"Binance","expiresAt":\(t0.addingTimeInterval(300).timeIntervalSince1970)}}
+        """
+        defaults.set(Data(legacyJSON.utf8), forKey: "test.passes")
+
+        XCTAssertTrue(store.hasActivePass(for: "Binance", at: t0.addingTimeInterval(60)))
+        XCTAssertNil(store.activeCooldownEnd(for: "Binance", at: t0.addingTimeInterval(301)))
+    }
 }

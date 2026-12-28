@@ -119,3 +119,132 @@ public struct ThresholdEmblem: View {
         }
     }
 }
+
+public struct ThresholdBreathingAura: View {
+    public let expansion: Double
+    public let phase: BreathingPhase
+    public let isReady: Bool
+    public let isEmergency: Bool
+    public let isActive: Bool
+    public let size: CGFloat
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+
+    public init(
+        expansion: Double,
+        phase: BreathingPhase,
+        isReady: Bool,
+        isEmergency: Bool,
+        isActive: Bool,
+        size: CGFloat = 104
+    ) {
+        self.expansion = min(1.0, max(0.0, expansion))
+        self.phase = phase
+        self.isReady = isReady
+        self.isEmergency = isEmergency
+        self.isActive = isActive
+        self.size = size
+    }
+
+    private var accentColor: Color {
+        if isReady {
+            return ThresholdTheme.accentOchre
+        }
+        if isEmergency {
+            return ThresholdTheme.accentTerracotta
+        }
+        return ThresholdTheme.accentSage
+    }
+
+    private var effectiveExpansion: Double {
+        guard isActive, !reduceMotion else { return 0.35 }
+        return isReady ? 0.42 : expansion
+    }
+
+    public var body: some View {
+        let e = effectiveExpansion
+        let isDark = colorScheme == .dark
+        let ringScale = size / 104.0
+
+        ZStack {
+            // Soft radial ambient breath wash
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [
+                            accentColor.opacity((isDark ? 0.24 : 0.20) + e * (isDark ? 0.16 : 0.14)),
+                            accentColor.opacity(0.05 + e * 0.06),
+                            .clear,
+                        ],
+                        center: .center,
+                        startRadius: 6 * ringScale,
+                        endRadius: (36 + 18 * e) * ringScale
+                    )
+                )
+                .frame(width: size, height: size)
+
+            // Outer organic breath ripple
+            Circle()
+                .stroke(
+                    accentColor.opacity(0.14 + e * 0.24),
+                    style: StrokeStyle(lineWidth: 1.0, dash: [3, 4])
+                )
+                .frame(
+                    width: (68 + 30 * e) * ringScale,
+                    height: (68 + 30 * e) * ringScale
+                )
+
+            // Mid translucent breath halo + crisp hairline
+            Circle()
+                .fill(accentColor.opacity((isDark ? 0.07 : 0.08) + e * 0.08))
+                .overlay(
+                    Circle()
+                        .stroke(
+                            accentColor.opacity(0.24 + e * (phase == .hold ? 0.42 : 0.30)),
+                            lineWidth: phase == .hold && !isReady && isActive ? 1.8 : 1.2
+                        )
+                )
+                .frame(
+                    width: (58 + 24 * e) * ringScale,
+                    height: (58 + 24 * e) * ringScale
+                )
+
+            // Symmetrical breath arcs that widen smoothly on inhale and settle on exhale
+            if isActive {
+                let sweep = 0.09 + 0.16 * e
+                Circle()
+                    .trim(from: 0.0, to: sweep)
+                    .stroke(
+                        accentColor.opacity(0.45 + e * 0.40),
+                        style: StrokeStyle(lineWidth: 2.0, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90 - sweep * 180))
+                    .frame(
+                        width: (64 + 26 * e) * ringScale,
+                        height: (64 + 26 * e) * ringScale
+                    )
+
+                Circle()
+                    .trim(from: 0.0, to: sweep)
+                    .stroke(
+                        accentColor.opacity(0.45 + e * 0.40),
+                        style: StrokeStyle(lineWidth: 2.0, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(90 - sweep * 180))
+                    .frame(
+                        width: (64 + 26 * e) * ringScale,
+                        height: (64 + 26 * e) * ringScale
+                    )
+            }
+
+            // Core Threshold emblem gently scaling with the breath
+            ThresholdEmblem(isBreathing: false, size: 54 * ringScale)
+                .scaleEffect(isActive && !reduceMotion ? (0.94 + 0.10 * e) : 1.0)
+        }
+        .frame(width: size, height: size)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: effectiveExpansion)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: isReady)
+        .accessibilityHidden(true)
+    }
+}

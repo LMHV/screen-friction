@@ -343,6 +343,9 @@ public struct RulesView: View {
             parts[0] += " (+\(ThresholdFormatting.durationSeconds(norm.progressiveStepSeconds)))"
         }
         parts.append("pase \(norm.passMinutes)m")
+        if norm.cooldownMinutes > 0 {
+            parts.append("enfriamiento \(ThresholdFormatting.shortDurationMinutes(norm.cooldownMinutes))")
+        }
         if norm.overtimeAlertEnabled {
             parts.append("aviso \(norm.overtimeAlertMinutes)m")
         }

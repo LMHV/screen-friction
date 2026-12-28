@@ -7,7 +7,8 @@ public struct SettingsView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @State private var activeSheet: ActiveSheet?
-    @State private var notificationStatus: NotificationAuthState = .notDetermined
+    @State private var notificationDiagnostics = NotificationDiagnostics(authState: .notDetermined)
+    @State private var testNotificationFeedback: String?
     @State private var activeResetAlert: ResetAlert?
 
     private enum ResetAlert: Equatable {
@@ -64,12 +65,12 @@ public struct SettingsView: View {
             .navigationTitle("Ajustes")
             .navigationBarTitleDisplayMode(.large)
             .task {
-                notificationStatus = await router.notificationAuthStatus()
+                notificationDiagnostics = await router.notificationDiagnostics()
             }
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .active {
                     Task {
-                        notificationStatus = await router.notificationAuthStatus()
+                        notificationDiagnostics = await router.notificationDiagnostics()
                     }
                 }
             }
@@ -231,7 +232,7 @@ public struct SettingsView: View {
                                 .buttonStyle(OchreGhostButtonStyle(isEnabled: true))
                             }
 
-                            if notificationStatus != .authorized {
+                            if notificationDiagnostics.authState != .authorized {
                                 Text("Activá las notificaciones más abajo si querés aviso cuando termine la espera.")
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(ThresholdTheme.inkSecondary)
@@ -429,12 +430,33 @@ public struct SettingsView: View {
                     Divider()
                         .overlay(ThresholdTheme.borderHairline)
 
+                    Toggle(isOn: Binding(
+                        get: { config.guidedBreathingEnabled },
+                        set: { enabled in
+                            router.saveGuidedBreathingEnabled(enabled)
+                        }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Respiración guiada y hápticos")
+                                .font(.system(size: 14.5, weight: .semibold))
+                                .foregroundStyle(ThresholdTheme.inkPrimary)
+                            Text("Anillo animado (4–2–4 s) y vibración suave en cada fase de la pausa.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(ThresholdTheme.inkSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .tint(ThresholdTheme.accentSage)
+
+                    Divider()
+                        .overlay(ThresholdTheme.borderHairline)
+
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Notificaciones locales")
                                 .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(ThresholdTheme.inkPrimary)
-                            Text("Necesarias para avisos de tiempo y espera cumplida.")
+                            Text("Avisos de tiempo en app y espera cumplida.")
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(ThresholdTheme.inkSecondary)
                         }
@@ -442,21 +464,62 @@ public struct SettingsView: View {
                         notificationBadge
                     }
 
-                    if notificationStatus == .notDetermined {
+                    if notificationDiagnostics.authState == .notDetermined {
                         Button("Permitir notificaciones") {
                             Task {
                                 _ = await router.requestNotificationPermission()
-                                notificationStatus = await router.notificationAuthStatus()
+                                notificationDiagnostics = await router.notificationDiagnostics()
                             }
                         }
                         .buttonStyle(SagePrimaryButtonStyle())
-                    } else if notificationStatus == .denied {
+                    } else if notificationDiagnostics.authState == .denied {
                         Button("Abrir Ajustes de iOS") {
-                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                            if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
                                 openURL(url)
                             }
                         }
                         .buttonStyle(OchreGhostButtonStyle(isEnabled: true))
+                    } else {
+                        Toggle(isOn: Binding(
+                            get: { config.repeatOvertimeAlerts },
+                            set: { enabled in
+                                router.saveRepeatOvertimeAlerts(enabled)
+                            }
+                        )) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Avisos insistentes")
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(ThresholdTheme.inkPrimary)
+                                Text("Repite hasta 3 recordatorios (+3, +6 y +9 min) mientras sigas adentro.")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(ThresholdTheme.inkSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .tint(ThresholdTheme.accentSage)
+
+                        if !notificationDiagnostics.isOptimalForVisibility {
+                            notificationVisibilityGuide
+                        }
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Button("Probar aviso en 3 s") {
+                                Task {
+                                    let sent = await router.sendTestNotification(afterSeconds: 3)
+                                    testNotificationFeedback = sent
+                                        ? "Aviso programado: en 3 s aparece arriba de la pantalla."
+                                        : "No se pudo programar el aviso."
+                                }
+                            }
+                            .buttonStyle(OchreGhostButtonStyle(isEnabled: true))
+
+                            if let testNotificationFeedback {
+                                Text(testNotificationFeedback)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(ThresholdTheme.accentSage)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
                     }
                 }
             }
@@ -585,14 +648,69 @@ public struct SettingsView: View {
 
     @ViewBuilder
     private var notificationBadge: some View {
-        switch notificationStatus {
-        case .authorized:
-            ThresholdPill("Activas", tint: ThresholdTheme.accentSage)
+        switch notificationDiagnostics.authState {
         case .notDetermined:
             ThresholdPill("Sin permiso", tint: ThresholdTheme.accentOchre)
         case .denied:
             ThresholdPill("Bloqueadas", tint: ThresholdTheme.accentTerracotta)
+        case .authorized:
+            if !notificationDiagnostics.bannersEnabled {
+                ThresholdPill("Sin tiras", tint: ThresholdTheme.accentTerracotta)
+            } else if notificationDiagnostics.bannerStyle == .persistent {
+                ThresholdPill("Tira fija", tint: ThresholdTheme.accentSage)
+            } else if notificationDiagnostics.bannerStyle == .temporary {
+                ThresholdPill("Temporal", tint: ThresholdTheme.accentOchre)
+            } else {
+                ThresholdPill("Activas", tint: ThresholdTheme.accentSage)
+            }
         }
+    }
+
+    private var notificationVisibilityGuide: some View {
+        let bannersOff = !notificationDiagnostics.bannersEnabled
+        let tint = bannersOff ? ThresholdTheme.accentTerracotta : ThresholdTheme.accentOchre
+        let title = bannersOff
+            ? "Tiras desactivadas en iOS"
+            : "Para que el aviso quede encima"
+        let detail = bannersOff
+            ? "Hoy el aviso solo va al Centro de notificaciones. Activá Tiras → Persistente en Ajustes → Notificaciones → ScreenFriction."
+            : "En estilo Temporal el aviso desaparece solo o se silencia si tenés un Modo Concentración activo (como Sueño). Poné Estilo de tira → Persistente y agregá ScreenFriction a tus apps permitidas en Concentración."
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 7) {
+                Image(systemName: bannersOff ? "exclamationmark.triangle.fill" : "bell.badge")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .accessibilityHidden(true)
+
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(ThresholdTheme.inkPrimary)
+            }
+
+            Text(detail)
+                .font(.system(size: 12))
+                .foregroundStyle(ThresholdTheme.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Button("Abrir Ajustes de iOS") {
+                if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                    openURL(url)
+                }
+            }
+            .font(.system(size: 12.5, weight: .semibold))
+            .foregroundStyle(tint)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(tint.opacity(0.10))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(tint.opacity(0.28), lineWidth: 1)
+        )
     }
 
     // MARK: - Sheet Routing

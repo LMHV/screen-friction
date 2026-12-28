@@ -23,21 +23,44 @@ public enum CapBehavior: Codable, Equatable, Sendable {
 }
 
 public struct GlobalRuleDefaults: Codable, Equatable, Sendable {
+    public static let minCooldownMinutes = 0
+    public static let maxCooldownMinutes = 240
+    public static let cooldownStops: [Int] = [0, 1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240]
+
     public var baseHoldSeconds: Int
     public var progressiveStepSeconds: Int
     public var maxHoldSeconds: Int
     public var passMinutes: Int
+    public var cooldownMinutes: Int
     public var dailyEntryLimit: Int?
     public var capBehavior: CapBehavior
     public var overtimeAlertEnabled: Bool
     public var overtimeAlertMinutes: Int
     public var autoRegisterUnknownApps: Bool
 
+    private enum CodingKeys: String, CodingKey {
+        case baseHoldSeconds
+        case progressiveStepSeconds
+        case maxHoldSeconds
+        case passMinutes
+        case cooldownMinutes
+        case dailyEntryLimit
+        case capBehavior
+        case overtimeAlertEnabled
+        case overtimeAlertMinutes
+        case autoRegisterUnknownApps
+    }
+
+    public static func clampCooldownMinutes(_ value: Int) -> Int {
+        min(maxCooldownMinutes, max(minCooldownMinutes, value))
+    }
+
     public init(
         baseHoldSeconds: Int = CountdownModel.defaultHoldSeconds,
         progressiveStepSeconds: Int = 5,
         maxHoldSeconds: Int = 60,
         passMinutes: Int = PassStore.defaultPassMinutes,
+        cooldownMinutes: Int = 0,
         dailyEntryLimit: Int? = nil,
         capBehavior: CapBehavior = .hardBlock,
         overtimeAlertEnabled: Bool = true,
@@ -48,6 +71,7 @@ public struct GlobalRuleDefaults: Codable, Equatable, Sendable {
         self.progressiveStepSeconds = progressiveStepSeconds
         self.maxHoldSeconds = maxHoldSeconds
         self.passMinutes = passMinutes
+        self.cooldownMinutes = cooldownMinutes
         self.dailyEntryLimit = dailyEntryLimit
         self.capBehavior = capBehavior
         self.overtimeAlertEnabled = overtimeAlertEnabled
@@ -55,11 +79,26 @@ public struct GlobalRuleDefaults: Codable, Equatable, Sendable {
         self.autoRegisterUnknownApps = autoRegisterUnknownApps
     }
 
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.baseHoldSeconds = try container.decodeIfPresent(Int.self, forKey: .baseHoldSeconds) ?? CountdownModel.defaultHoldSeconds
+        self.progressiveStepSeconds = try container.decodeIfPresent(Int.self, forKey: .progressiveStepSeconds) ?? 5
+        self.maxHoldSeconds = try container.decodeIfPresent(Int.self, forKey: .maxHoldSeconds) ?? 60
+        self.passMinutes = try container.decodeIfPresent(Int.self, forKey: .passMinutes) ?? PassStore.defaultPassMinutes
+        self.cooldownMinutes = try container.decodeIfPresent(Int.self, forKey: .cooldownMinutes) ?? 0
+        self.dailyEntryLimit = try container.decodeIfPresent(Int.self, forKey: .dailyEntryLimit)
+        self.capBehavior = try container.decodeIfPresent(CapBehavior.self, forKey: .capBehavior) ?? .hardBlock
+        self.overtimeAlertEnabled = try container.decodeIfPresent(Bool.self, forKey: .overtimeAlertEnabled) ?? true
+        self.overtimeAlertMinutes = try container.decodeIfPresent(Int.self, forKey: .overtimeAlertMinutes) ?? 5
+        self.autoRegisterUnknownApps = try container.decodeIfPresent(Bool.self, forKey: .autoRegisterUnknownApps) ?? true
+    }
+
     public func normalized() -> GlobalRuleDefaults {
         let base = min(120, max(1, baseHoldSeconds))
         let step = min(300, max(0, progressiveStepSeconds))
         let maxHold = max(base, min(600, maxHoldSeconds))
         let pass = PassStore.clampMinutes(passMinutes)
+        let cooldown = Self.clampCooldownMinutes(cooldownMinutes)
         let limit = dailyEntryLimit.map { min(100, max(1, $0)) }
         let overtime = PassStore.clampMinutes(overtimeAlertMinutes)
         return GlobalRuleDefaults(
@@ -67,6 +106,7 @@ public struct GlobalRuleDefaults: Codable, Equatable, Sendable {
             progressiveStepSeconds: step,
             maxHoldSeconds: maxHold,
             passMinutes: pass,
+            cooldownMinutes: cooldown,
             dailyEntryLimit: limit,
             capBehavior: capBehavior.normalized(),
             overtimeAlertEnabled: overtimeAlertEnabled,
@@ -86,11 +126,30 @@ public struct AppRule: Codable, Identifiable, Equatable, Sendable {
     public var progressiveStepSeconds: Int
     public var maxHoldSeconds: Int
     public var passMinutes: Int
+    public var cooldownMinutes: Int
     public var dailyEntryLimit: Int?
     public var capBehavior: CapBehavior
     public var overtimeAlertEnabled: Bool
     public var overtimeAlertMinutes: Int
     public var launchURLString: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case displayName
+        case passKey
+        case isEnabled
+        case groupID
+        case baseHoldSeconds
+        case progressiveStepSeconds
+        case maxHoldSeconds
+        case passMinutes
+        case cooldownMinutes
+        case dailyEntryLimit
+        case capBehavior
+        case overtimeAlertEnabled
+        case overtimeAlertMinutes
+        case launchURLString
+    }
 
     public init(
         id: UUID = UUID(),
@@ -102,6 +161,7 @@ public struct AppRule: Codable, Identifiable, Equatable, Sendable {
         progressiveStepSeconds: Int = 5,
         maxHoldSeconds: Int = 60,
         passMinutes: Int = PassStore.defaultPassMinutes,
+        cooldownMinutes: Int = 0,
         dailyEntryLimit: Int? = nil,
         capBehavior: CapBehavior = .hardBlock,
         overtimeAlertEnabled: Bool = true,
@@ -118,11 +178,33 @@ public struct AppRule: Codable, Identifiable, Equatable, Sendable {
         self.progressiveStepSeconds = progressiveStepSeconds
         self.maxHoldSeconds = maxHoldSeconds
         self.passMinutes = passMinutes
+        self.cooldownMinutes = cooldownMinutes
         self.dailyEntryLimit = dailyEntryLimit
         self.capBehavior = capBehavior
         self.overtimeAlertEnabled = overtimeAlertEnabled
         self.overtimeAlertMinutes = overtimeAlertMinutes
         self.launchURLString = launchURLString
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawName = try container.decodeIfPresent(String.self, forKey: .displayName) ?? AppNameSanitizer.defaultAppName
+        let sanitized = AppNameSanitizer.sanitize(rawName)
+        self.id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.displayName = sanitized
+        self.passKey = try container.decodeIfPresent(String.self, forKey: .passKey) ?? AppNameSanitizer.passKey(for: sanitized)
+        self.isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
+        self.groupID = try container.decodeIfPresent(UUID.self, forKey: .groupID)
+        self.baseHoldSeconds = try container.decodeIfPresent(Int.self, forKey: .baseHoldSeconds) ?? CountdownModel.defaultHoldSeconds
+        self.progressiveStepSeconds = try container.decodeIfPresent(Int.self, forKey: .progressiveStepSeconds) ?? 5
+        self.maxHoldSeconds = try container.decodeIfPresent(Int.self, forKey: .maxHoldSeconds) ?? 60
+        self.passMinutes = try container.decodeIfPresent(Int.self, forKey: .passMinutes) ?? PassStore.defaultPassMinutes
+        self.cooldownMinutes = try container.decodeIfPresent(Int.self, forKey: .cooldownMinutes) ?? 0
+        self.dailyEntryLimit = try container.decodeIfPresent(Int.self, forKey: .dailyEntryLimit)
+        self.capBehavior = try container.decodeIfPresent(CapBehavior.self, forKey: .capBehavior) ?? .hardBlock
+        self.overtimeAlertEnabled = try container.decodeIfPresent(Bool.self, forKey: .overtimeAlertEnabled) ?? true
+        self.overtimeAlertMinutes = try container.decodeIfPresent(Int.self, forKey: .overtimeAlertMinutes) ?? 5
+        self.launchURLString = try container.decodeIfPresent(String.self, forKey: .launchURLString)
     }
 
     public static func fromDefaults(
@@ -141,6 +223,7 @@ public struct AppRule: Codable, Identifiable, Equatable, Sendable {
             progressiveStepSeconds: norm.progressiveStepSeconds,
             maxHoldSeconds: norm.maxHoldSeconds,
             passMinutes: norm.passMinutes,
+            cooldownMinutes: norm.cooldownMinutes,
             dailyEntryLimit: norm.dailyEntryLimit,
             capBehavior: norm.capBehavior,
             overtimeAlertEnabled: norm.overtimeAlertEnabled,
@@ -155,6 +238,7 @@ public struct AppRule: Codable, Identifiable, Equatable, Sendable {
         let step = min(300, max(0, progressiveStepSeconds))
         let maxHold = max(base, min(600, maxHoldSeconds))
         let pass = PassStore.clampMinutes(passMinutes)
+        let cooldown = GlobalRuleDefaults.clampCooldownMinutes(cooldownMinutes)
         let limit = dailyEntryLimit.map { min(100, max(1, $0)) }
         let overtime = PassStore.clampMinutes(overtimeAlertMinutes)
         let trimmedURL = launchURLString?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -170,6 +254,7 @@ public struct AppRule: Codable, Identifiable, Equatable, Sendable {
             progressiveStepSeconds: step,
             maxHoldSeconds: maxHold,
             passMinutes: pass,
+            cooldownMinutes: cooldown,
             dailyEntryLimit: limit,
             capBehavior: capBehavior.normalized(),
             overtimeAlertEnabled: overtimeAlertEnabled,
@@ -409,6 +494,8 @@ public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
     public var schedules: [ProtectedSchedule]
     public var settingsLock: SettingsLockConfig
     public var appearance: AppAppearance
+    public var guidedBreathingEnabled: Bool
+    public var repeatOvertimeAlerts: Bool
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion
@@ -418,6 +505,8 @@ public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
         case schedules
         case settingsLock
         case appearance
+        case guidedBreathingEnabled
+        case repeatOvertimeAlerts
     }
 
     public init(
@@ -427,7 +516,9 @@ public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
         groups: [AppGroup] = [],
         schedules: [ProtectedSchedule] = [],
         settingsLock: SettingsLockConfig = SettingsLockConfig(),
-        appearance: AppAppearance = .system
+        appearance: AppAppearance = .system,
+        guidedBreathingEnabled: Bool = true,
+        repeatOvertimeAlerts: Bool = true
     ) {
         self.schemaVersion = schemaVersion
         self.defaults = defaults
@@ -436,6 +527,8 @@ public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
         self.schedules = schedules
         self.settingsLock = settingsLock
         self.appearance = appearance
+        self.guidedBreathingEnabled = guidedBreathingEnabled
+        self.repeatOvertimeAlerts = repeatOvertimeAlerts
     }
 
     public init(from decoder: any Decoder) throws {
@@ -448,6 +541,8 @@ public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
         self.settingsLock = try container.decodeIfPresent(SettingsLockConfig.self, forKey: .settingsLock) ?? SettingsLockConfig()
         let rawAppearance = try container.decodeIfPresent(String.self, forKey: .appearance)
         self.appearance = rawAppearance.flatMap(AppAppearance.init(rawValue:)) ?? .system
+        self.guidedBreathingEnabled = try container.decodeIfPresent(Bool.self, forKey: .guidedBreathingEnabled) ?? true
+        self.repeatOvertimeAlerts = try container.decodeIfPresent(Bool.self, forKey: .repeatOvertimeAlerts) ?? true
     }
 
     public static func initialSeed() -> ScreenFrictionConfig {
@@ -459,6 +554,7 @@ public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
             progressiveStepSeconds: 5,
             maxHoldSeconds: 60,
             passMinutes: 5,
+            cooldownMinutes: 0,
             dailyEntryLimit: 3,
             capBehavior: .hardBlock,
             overtimeAlertEnabled: true,
@@ -473,7 +569,9 @@ public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
             groups: [],
             schedules: [],
             settingsLock: SettingsLockConfig(),
-            appearance: .system
+            appearance: .system,
+            guidedBreathingEnabled: true,
+            repeatOvertimeAlerts: true
         )
     }
 }
@@ -484,13 +582,17 @@ public enum UsageEventKind: String, Codable, Equatable, Sendable {
     case emergencyEntered
     case blockedByCap
     case blockedBySchedule
+    case blockedByCooldown
 
     public var countsAsEntry: Bool {
         self == .entered || self == .emergencyEntered
     }
 
     public var countsAsResisted: Bool {
-        self == .resisted || self == .blockedByCap || self == .blockedBySchedule
+        self == .resisted
+            || self == .blockedByCap
+            || self == .blockedBySchedule
+            || self == .blockedByCooldown
     }
 }
 

@@ -14,9 +14,11 @@ public struct TodayView: View {
 
         let config = router.currentConfig()
         let today = router.todaySummary()
+        let streak = router.streakSummary()
 
         TimelineView(.periodic(from: .now, by: 1.0)) { context in
             let passes = router.activePasses(at: context.date)
+            let cooldowns = router.activeCooldowns(at: context.date)
             let activeSchedules = PolicyEngine.activeSchedules(in: config, at: context.date)
 
             ZStack {
@@ -26,7 +28,14 @@ public struct TodayView: View {
                     VStack(spacing: 22) {
                         header(activeSchedules: activeSchedules)
                         passesTicket(passes: passes, now: context.date)
-                        todayCountersCard(resisted: today.resisted, entered: today.entered)
+                        if !cooldowns.isEmpty {
+                            cooldownsCard(cooldowns: cooldowns, now: context.date)
+                        }
+                        todayCountersCard(
+                            resisted: today.resisted,
+                            entered: today.entered,
+                            currentStreakDays: streak.currentStreakDays
+                        )
 
                         Text("Atajos activa la pausa automáticamente al abrir tus apps protegidas.")
                             .font(.system(size: 12.5))
@@ -114,13 +123,92 @@ public struct TodayView: View {
         }
     }
 
-    private func todayCountersCard(resisted: Int, entered: Int) -> some View {
+    private func cooldownsCard(cooldowns: [ActiveCooldown], now: Date) -> some View {
         ThresholdCardSurface {
             VStack(alignment: .leading, spacing: 14) {
-                Text("RESUMEN DE HOY")
-                    .font(ThresholdTheme.microLabelFont())
-                    .tracking(1.4)
-                    .foregroundStyle(ThresholdTheme.inkSecondary)
+                HStack(spacing: 8) {
+                    HStack(spacing: 7) {
+                        Circle()
+                            .fill(ThresholdTheme.accentOchre)
+                            .frame(width: 7, height: 7)
+                        Text("EN ENFRIAMIENTO")
+                            .font(ThresholdTheme.microLabelFont())
+                            .tracking(1.4)
+                            .foregroundStyle(ThresholdTheme.accentOchre)
+                    }
+                    Spacer()
+                    Text("\(cooldowns.count)")
+                        .font(.system(size: 13, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(ThresholdTheme.inkSecondary)
+                }
+
+                VStack(spacing: 10) {
+                    ForEach(cooldowns) { cooldown in
+                        cooldownRow(cooldown: cooldown, now: now)
+                    }
+                }
+            }
+        }
+    }
+
+    private func cooldownRow(cooldown: ActiveCooldown, now: Date) -> some View {
+        let remaining = max(0, Int(ceil(cooldown.endsAt.timeIntervalSince(now))))
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(cooldown.displayName)
+                    .font(.system(size: 15, weight: .semibold))
+                    .lineLimit(1)
+                    .foregroundStyle(ThresholdTheme.inkPrimary)
+
+                Text("\(ThresholdFormatting.remainingClock(seconds: remaining)) restantes")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .foregroundStyle(ThresholdTheme.accentOchre)
+            }
+
+            Spacer(minLength: 8)
+
+            ThresholdPill(
+                "Hasta \(ThresholdFormatting.timeOfDay(cooldown.endsAt))",
+                tint: ThresholdTheme.inkSecondary
+            )
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(ThresholdTheme.bgCardElevated)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(ThresholdTheme.borderHairline, lineWidth: 1)
+        )
+    }
+
+    private func todayCountersCard(
+        resisted: Int,
+        entered: Int,
+        currentStreakDays: Int
+    ) -> some View {
+        ThresholdCardSurface {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 8) {
+                    Text("RESUMEN DE HOY")
+                        .font(ThresholdTheme.microLabelFont())
+                        .tracking(1.4)
+                        .foregroundStyle(ThresholdTheme.inkSecondary)
+
+                    Spacer(minLength: 8)
+
+                    if currentStreakDays > 0 {
+                        let label = currentStreakDays == 1
+                            ? "Racha · 1 día"
+                            : "Racha · \(currentStreakDays) días"
+                        ThresholdPill(label, tint: ThresholdTheme.accentSage)
+                    }
+                }
 
                 HStack(spacing: 12) {
                     statTile(

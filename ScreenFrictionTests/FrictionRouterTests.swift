@@ -25,10 +25,12 @@ private final class MockHaptics: HapticsFeedback {
     private(set) var readyCount = 0
     private(set) var cancelCount = 0
     private(set) var enterCount = 0
+    private(set) var breathingCues: [BreathingPhase] = []
 
     func playReadyTick() { readyCount += 1 }
     func playCancelImpact() { cancelCount += 1 }
     func playEnterSuccess() { enterCount += 1 }
+    func playBreathingCue(for phase: BreathingPhase) { breathingCues.append(phase) }
 }
 
 private final class MockOvertimeAlerts: OvertimeAlertScheduling, @unchecked Sendable {
@@ -36,24 +38,48 @@ private final class MockOvertimeAlerts: OvertimeAlertScheduling, @unchecked Send
         let appName: String
         let passKey: String
         let afterSeconds: TimeInterval
+        let repeatFollowUps: Bool
     }
 
     private let lock = NSLock()
     var authState: NotificationAuthState = .authorized
+    var bannerStyle: NotificationBannerStyle = .persistent
     private(set) var scheduled: [ScheduledCall] = []
     private(set) var cancelledPassKeys: [String] = []
     private(set) var settingsUnlockReadyDelays: [TimeInterval] = []
     private(set) var settingsUnlockReadyCancelCount: Int = 0
+    private(set) var testBannerCount: Int = 0
 
     func authorizationStatus() async -> NotificationAuthState {
         lock.withLock { authState }
     }
 
+    func diagnostics() async -> NotificationDiagnostics {
+        lock.withLock {
+            NotificationDiagnostics(
+                authState: authState,
+                bannersEnabled: authState == .authorized,
+                bannerStyle: bannerStyle,
+                soundEnabled: authState == .authorized
+            )
+        }
+    }
+
     func requestAuthorization() async -> Bool { true }
 
-    func scheduleOvertimeAlert(appName: String, passKey: String, afterSeconds: TimeInterval) async {
+    func scheduleOvertimeAlert(
+        appName: String,
+        passKey: String,
+        afterSeconds: TimeInterval,
+        repeatFollowUps: Bool
+    ) async {
         lock.withLock {
-            scheduled.append(ScheduledCall(appName: appName, passKey: passKey, afterSeconds: afterSeconds))
+            scheduled.append(ScheduledCall(
+                appName: appName,
+                passKey: passKey,
+                afterSeconds: afterSeconds,
+                repeatFollowUps: repeatFollowUps
+            ))
         }
     }
 
@@ -72,6 +98,14 @@ private final class MockOvertimeAlerts: OvertimeAlertScheduling, @unchecked Send
     func cancelSettingsUnlockReadyAlert() {
         lock.withLock {
             settingsUnlockReadyCancelCount += 1
+        }
+    }
+
+    func scheduleTestBannerAlert(afterSeconds: TimeInterval) async -> Bool {
+        lock.withLock {
+            guard authState == .authorized else { return false }
+            testBannerCount += 1
+            return true
         }
     }
 }
@@ -625,5 +659,80 @@ final class FrictionRouterTests: XCTestCase {
         h.clock.advance(by: 30)
         await h.router.handleSilentAppOpen(appName: "Binance")
         XCTAssertEqual(h.alerts.scheduled.last?.afterSeconds, 3000) // 60m - 10m = 50m = 3000s (not 110m!)
+    }
+
+    @MainActor
+    func testCooldownLifecycleCloseReopenRevokeNotificationActionsAndBreathingHaptics() async {
+        let h = Self.makeHarness()
+        defer { h.cleanup() }
+
+        var binance = h.configStore.load().apps[0]
+        binance.passMinutes = 5
+        binance.cooldownMinutes = 15
+        binance.dailyEntryLimit = 10
+        XCTAssertTrue(h.router.saveApp(binance))
+
+        // 1. Pause presentation + breathing haptic deduplication
+        let d1 = h.router.evaluateAndResolve(appName: "Binance")
+        let s1 = h.router.present(decision: d1, isPreview: false)!
+        h.router.handleBreathingPhaseChanged(sessionID: s1.id, phaseIndex: 0, phase: .inhale)
+        h.router.handleBreathingPhaseChanged(sessionID: s1.id, phaseIndex: 0, phase: .inhale) // deduped
+        h.router.handleBreathingPhaseChanged(sessionID: s1.id, phaseIndex: 1, phase: .hold)
+        XCTAssertEqual(h.haptics.breathingCues, [.inhale, .hold])
+
+        // Disabling guided breathing suppresses breathing haptics
+        h.router.saveGuidedBreathingEnabled(false)
+        h.router.handleBreathingPhaseChanged(sessionID: s1.id, phaseIndex: 2, phase: .exhale)
+        XCTAssertEqual(h.haptics.breathingCues, [.inhale, .hold])
+        h.router.saveGuidedBreathingEnabled(true)
+
+        // 2. Enter grants 5m pass + schedules repeating overtime alerts + arms post-pass 15m cooldown
+        await h.router.handleEnter()
+        XCTAssertEqual(h.alerts.scheduled.last?.repeatFollowUps, true)
+        XCTAssertTrue(h.router.activeCooldowns().isEmpty) // pass still active
+
+        // 3. After pass expires (+5m = 300s), cooldown hard-blocks for 15m (until +1200s)
+        h.clock.advance(by: 300)
+        XCTAssertEqual(h.router.activeCooldowns().map(\.passKey), ["binance"])
+        let duringCooldown = h.router.evaluateAndResolve(appName: "Binance")
+        if case let .blocked(ctx) = duringCooldown, case let .cooldown(until) = ctx.reason {
+            XCTAssertEqual(until, h.clock.now().addingTimeInterval(900))
+        } else {
+            XCTFail("Expected cooldown hard block after pass expiry")
+        }
+
+        // Dismissing cooldown block logs .blockedByCooldown (counts as resisted)
+        _ = h.router.present(decision: duringCooldown, isPreview: false)
+        h.router.handleCancel()
+        XCTAssertEqual(h.usageLogStore.allEvents().last?.kind, .blockedByCooldown)
+
+        // 4. After cooldown finishes (+900s), pause resumes normally
+        h.clock.advance(by: 900)
+        XCTAssertTrue(h.router.activeCooldowns().isEmpty)
+        let afterCooldown = h.router.evaluateAndResolve(appName: "Binance")
+        guard case .pause = afterCooldown else {
+            XCTFail("Expected normal pause after cooldown expiry")
+            return
+        }
+
+        // 5. Enter again, then trigger notification "Salir y cerrar pase" -> cancels alerts, revokes pass, starts immediate cooldown
+        _ = h.router.present(decision: afterCooldown, isPreview: false)
+        await h.router.handleEnter()
+        h.clock.advance(by: 60)
+        h.router.handleNotificationEndSession(passKey: "binance")
+        XCTAssertFalse(h.passStore.hasActivePass(for: "Binance"))
+        XCTAssertEqual(h.router.activeCooldowns().map(\.passKey), ["binance"])
+        XCTAssertTrue(h.alerts.cancelledPassKeys.contains("binance"))
+
+        // 6. Snooze banner action schedules a 5-min reminder; test notification calls scheduleTestBannerAlert
+        await h.router.handleNotificationSnooze(appName: "Binance", passKey: "binance", minutes: 5)
+        XCTAssertEqual(h.alerts.scheduled.last?.afterSeconds, 300)
+        let testSent = await h.router.sendTestNotification(afterSeconds: 3)
+        XCTAssertTrue(testSent)
+        XCTAssertEqual(h.alerts.testBannerCount, 1)
+
+        // 7. Resetting stored data while unlocked clears cooldowns too
+        XCTAssertTrue(h.router.resetStoredActivityData())
+        XCTAssertTrue(h.router.activeCooldowns().isEmpty)
     }
 }

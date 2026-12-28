@@ -143,6 +143,49 @@ public enum ThresholdFormatting {
         return String(format: "%02d:%02d", minutes, remSeconds)
     }
 
+    public static func durationMinutes(_ minutes: Int) -> String {
+        let clamped = max(0, minutes)
+        if clamped < 60 {
+            return "\(clamped) min"
+        }
+        let hours = clamped / 60
+        let remMinutes = clamped % 60
+        if remMinutes == 0 {
+            return "\(hours) h"
+        }
+        return "\(hours) h \(remMinutes) min"
+    }
+
+    public static func shortDurationMinutes(_ minutes: Int) -> String {
+        let clamped = max(0, minutes)
+        if clamped < 60 {
+            return "\(clamped)m"
+        }
+        let hours = clamped / 60
+        let remMinutes = clamped % 60
+        if remMinutes == 0 {
+            return "\(hours)h"
+        }
+        return "\(hours)h \(remMinutes)m"
+    }
+
+    public static func timeOfDay(_ date: Date, calendar: Calendar = .current) -> String {
+        let hour = calendar.component(.hour, from: date)
+        let minute = calendar.component(.minute, from: date)
+        return String(format: "%02d:%02d", hour, minute)
+    }
+
+    public static func remainingClock(seconds: Int) -> String {
+        let clamped = max(0, seconds)
+        let hours = clamped / 3600
+        let minutes = (clamped % 3600) / 60
+        let secs = clamped % 60
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, minutes, secs)
+        }
+        return String(format: "%02d:%02d", minutes, secs)
+    }
+
     public static func defaultsSummary(for defaults: GlobalRuleDefaults) -> String {
         let norm = defaults.normalized()
         var hold = durationSeconds(norm.baseHoldSeconds)
@@ -150,6 +193,9 @@ public enum ThresholdFormatting {
             hold += " (+\(durationSeconds(norm.progressiveStepSeconds)))"
         }
         var parts: [String] = [hold, "pase \(norm.passMinutes) min"]
+        if norm.cooldownMinutes > 0 {
+            parts.append("enfriamiento \(durationMinutes(norm.cooldownMinutes))")
+        }
         if let limit = norm.dailyEntryLimit {
             parts.append("\(limit)/día")
         }

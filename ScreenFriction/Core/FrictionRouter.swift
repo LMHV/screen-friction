@@ -14,6 +14,7 @@ public struct PauseSession: Identifiable, Equatable, Sendable {
     public let groupID: UUID?
     public let holdSeconds: Int
     public let passMinutes: Int
+    public let cooldownMinutes: Int
     public let entriesUsedToday: Int
     public let dailyEntryLimit: Int?
     public let groupName: String?
@@ -33,6 +34,7 @@ public struct PauseSession: Identifiable, Equatable, Sendable {
         groupID: UUID? = nil,
         holdSeconds: Int,
         passMinutes: Int,
+        cooldownMinutes: Int = 0,
         entriesUsedToday: Int = 0,
         dailyEntryLimit: Int? = nil,
         groupName: String? = nil,
@@ -51,6 +53,7 @@ public struct PauseSession: Identifiable, Equatable, Sendable {
         self.groupID = groupID
         self.holdSeconds = holdSeconds
         self.passMinutes = passMinutes
+        self.cooldownMinutes = cooldownMinutes
         self.entriesUsedToday = entriesUsedToday
         self.dailyEntryLimit = dailyEntryLimit
         self.groupName = groupName
@@ -95,6 +98,7 @@ public final class FrictionRouter {
     private let clock: @Sendable () -> Date
     private let calendar: Calendar
     private var readyHapticSessionID: UUID?
+    private var lastBreathingCueKey: (sessionID: UUID, phaseIndex: Int)?
 
     public init(
         passStore: PassStore = .shared,
@@ -138,6 +142,8 @@ public final class FrictionRouter {
             return .allowSilently
         }
 
+        let cooldownUntil = passStore.activeCooldownEnd(for: appName, at: now)
+
         let todayCounts = usageLogStore.todayEntriesByPassKey(on: now)
         let appEntries = todayCounts[key] ?? 0
         let groupEntries: Int
@@ -152,6 +158,7 @@ public final class FrictionRouter {
             appName: appName,
             config: config,
             hasActivePass: false,
+            cooldownUntil: cooldownUntil,
             entriesTodayForApp: appEntries,
             entriesTodayForGroup: groupEntries,
             now: now,
@@ -168,6 +175,7 @@ public final class FrictionRouter {
         case let .pause(plan):
             isActionLocked = false
             readyHapticSessionID = nil
+            lastBreathingCueKey = nil
             let mode: PauseSessionMode = plan.isEmergency
                 ? .emergency(capLabel: plan.capContextLabel ?? "Cupo diario alcanzado")
                 : .normal
@@ -178,6 +186,7 @@ public final class FrictionRouter {
                 groupID: plan.groupID,
                 holdSeconds: plan.holdSeconds,
                 passMinutes: plan.passMinutes,
+                cooldownMinutes: plan.cooldownMinutes,
                 entriesUsedToday: plan.entriesUsedToday,
                 dailyEntryLimit: plan.dailyEntryLimit,
                 groupName: plan.groupName,
@@ -195,6 +204,7 @@ public final class FrictionRouter {
         case let .blocked(context):
             isActionLocked = false
             readyHapticSessionID = nil
+            lastBreathingCueKey = nil
             let session = PauseSession(
                 id: UUID(),
                 appName: context.appName,
@@ -218,11 +228,13 @@ public final class FrictionRouter {
         let key = AppNameSanitizer.passKey(for: appName)
         let appEntries = usageLogStore.entriesToday(for: key, on: now)
         let groupEntries = entriesTodayForAppGroup(passKey: key, config: config, on: now)
+        let cooldownUntil = passStore.activeCooldownEnd(for: appName, at: now)
 
         let decision = PolicyEngine.evaluate(
             appName: appName,
             config: config,
             hasActivePass: false,
+            cooldownUntil: cooldownUntil,
             entriesTodayForApp: appEntries,
             entriesTodayForGroup: groupEntries,
             now: now,
@@ -242,12 +254,14 @@ public final class FrictionRouter {
             passKey: key,
             holdSeconds: normDefaults.baseHoldSeconds,
             passMinutes: normDefaults.passMinutes,
+            cooldownMinutes: normDefaults.cooldownMinutes,
             mode: .normal,
             isPreview: true,
             startedAt: now
         )
         isActionLocked = false
         readyHapticSessionID = nil
+        lastBreathingCueKey = nil
         activeSession = fallback
         return fallback
     }
@@ -258,9 +272,32 @@ public final class FrictionRouter {
         activeSession = nil
         isActionLocked = false
         readyHapticSessionID = nil
+        lastBreathingCueKey = nil
     }
 
     // MARK: - User Actions & Lifecycle
+
+    public func handleBreathingPhaseChanged(
+        sessionID: UUID,
+        phaseIndex: Int,
+        phase: BreathingPhase
+    ) {
+        guard let session = activeSession,
+              session.id == sessionID,
+              !session.isHardBlocked,
+              configStore.load().guidedBreathingEnabled
+        else {
+            return
+        }
+        if let last = lastBreathingCueKey,
+           last.sessionID == sessionID,
+           last.phaseIndex == phaseIndex
+        {
+            return
+        }
+        lastBreathingCueKey = (sessionID: sessionID, phaseIndex: phaseIndex)
+        haptics.playBreathingCue(for: phase)
+    }
 
     public func handleReadyReached() {
         guard let session = activeSession,
@@ -278,6 +315,7 @@ public final class FrictionRouter {
         isActionLocked = true
         haptics.playCancelImpact()
         activeSession = nil
+        lastBreathingCueKey = nil
 
         if !session.isPreview {
             recordDismissOutcome(for: session)
@@ -292,6 +330,7 @@ public final class FrictionRouter {
         isActionLocked = true
         haptics.playEnterSuccess()
         activeSession = nil
+        lastBreathingCueKey = nil
 
         guard !session.isPreview else { return }
 
@@ -299,6 +338,7 @@ public final class FrictionRouter {
         passStore.grantPass(
             for: session.appName,
             minutes: session.passMinutes,
+            cooldownMinutes: session.cooldownMinutes,
             at: now
         )
         passesRevision += 1
@@ -322,10 +362,12 @@ public final class FrictionRouter {
         usageLogStore.startActiveSession(passKey: session.passKey, eventID: event.id, at: now)
 
         if let alertMinutes = session.overtimeAlertMinutes, alertMinutes > 0 {
+            let repeatFollowUps = configStore.load().repeatOvertimeAlerts
             await overtimeAlerts.scheduleOvertimeAlert(
                 appName: session.appName,
                 passKey: session.passKey,
-                afterSeconds: TimeInterval(alertMinutes * 60)
+                afterSeconds: TimeInterval(alertMinutes * 60),
+                repeatFollowUps: repeatFollowUps
             )
         }
 
@@ -342,6 +384,7 @@ public final class FrictionRouter {
         activeSession = nil
         isActionLocked = false
         readyHapticSessionID = nil
+        lastBreathingCueKey = nil
     }
 
     public func handleDeepLink(_ url: URL) {
@@ -365,6 +408,7 @@ public final class FrictionRouter {
             let defaults = configStore.load().defaults.normalized()
             isActionLocked = false
             readyHapticSessionID = nil
+            lastBreathingCueKey = nil
             activeSession = PauseSession(
                 id: UUID(),
                 appName: sanitized,
@@ -372,6 +416,7 @@ public final class FrictionRouter {
                 groupID: rule?.groupID,
                 holdSeconds: CountdownModel.clampSeconds(explicitHold ?? rule?.baseHoldSeconds ?? defaults.baseHoldSeconds),
                 passMinutes: PassStore.clampMinutes(explicitPass ?? rule?.passMinutes ?? defaults.passMinutes),
+                cooldownMinutes: rule?.cooldownMinutes ?? defaults.cooldownMinutes,
                 overtimeAlertMinutes: (rule?.overtimeAlertEnabled ?? defaults.overtimeAlertEnabled)
                     ? PassStore.clampMinutes(rule?.overtimeAlertMinutes ?? defaults.overtimeAlertMinutes)
                     : nil,
@@ -391,6 +436,8 @@ public final class FrictionRouter {
     public func handleSilentAppOpen(appName: String) async {
         let now = clock()
         guard passStore.hasActivePass(for: appName, at: now) else { return }
+
+        passStore.restoreCooldownOnSilentReopen(for: appName, at: now)
 
         let key = AppNameSanitizer.passKey(for: appName)
         guard let session = usageLogStore.resumeActiveSessionSegment(passKey: key, at: now) else {
@@ -412,38 +459,73 @@ public final class FrictionRouter {
             await overtimeAlerts.scheduleOvertimeAlert(
                 appName: rule?.displayName ?? AppNameSanitizer.sanitize(appName),
                 passKey: key,
-                afterSeconds: remainingSeconds
+                afterSeconds: remainingSeconds,
+                repeatFollowUps: config.repeatOvertimeAlerts
             )
         }
     }
 
-    /// Called by `EndAppSessionIntent` (`When [Apps] is Closed`): keeps pass alive, cancels alert, accumulates duration.
+    /// Called by `EndAppSessionIntent` (`When [Apps] is Closed`): keeps pass alive, cancels alert,
+    /// accumulates duration, and anchors any post-pass cooldown to this close timestamp.
     public func handleAppClosed(appName: String) {
         let now = clock()
         let key = AppNameSanitizer.passKey(for: appName)
         overtimeAlerts.cancelOvertimeAlert(passKey: key)
+        passStore.adjustCooldownOnEarlyClose(for: appName, at: now)
         if usageLogStore.endActiveSessionSegment(passKey: key, at: now) != nil {
             metricsRevision += 1
         }
     }
 
-    // MARK: - Passes, Config & Metrics APIs for UI
+    /// Called from interactive notification banner action ("Salir y cerrar pase").
+    public func handleNotificationEndSession(passKey: String) {
+        let now = clock()
+        let normalized = passKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalized.isEmpty else { return }
+        overtimeAlerts.cancelOvertimeAlert(passKey: normalized)
+        if usageLogStore.endActiveSessionSegment(passKey: normalized, at: now) != nil {
+            metricsRevision += 1
+        }
+        usageLogStore.clearActiveSession(passKey: normalized)
+        passStore.revokePass(key: normalized, at: now)
+        passesRevision += 1
+    }
+
+    /// Called from interactive notification banner action ("Recordar en 5 min").
+    public func handleNotificationSnooze(appName: String, passKey: String, minutes: Int = 5) async {
+        let clamped = max(1, min(60, minutes))
+        let repeatFollowUps = configStore.load().repeatOvertimeAlerts
+        await overtimeAlerts.scheduleOvertimeAlert(
+            appName: appName,
+            passKey: passKey,
+            afterSeconds: TimeInterval(clamped * 60),
+            repeatFollowUps: repeatFollowUps
+        )
+    }
+
+    // MARK: - Passes, Cooldowns, Config & Metrics APIs for UI
 
     public func activePasses(at now: Date? = nil) -> [ActivePass] {
         _ = passesRevision
         return passStore.activePasses(at: now ?? clock())
     }
 
+    public func activeCooldowns(at now: Date? = nil) -> [ActiveCooldown] {
+        _ = passesRevision
+        return passStore.activeCooldowns(at: now ?? clock())
+    }
+
     public func revokePass(key: String) {
         let normalized = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        passStore.revokePass(key: normalized)
+        passStore.revokePass(key: normalized, at: clock())
         overtimeAlerts.cancelOvertimeAlert(passKey: normalized)
         usageLogStore.clearActiveSession(passKey: normalized)
         passesRevision += 1
     }
 
     public func revokeAllPasses() {
-        let revokedPassKeys = passStore.revokeAllPasses()
+        let now = clock()
+        let revokedPassKeys = passStore.revokeAllPasses(at: now)
         let clearedSessionKeys = usageLogStore.clearAllActiveSessions()
         for key in Set(revokedPassKeys).union(clearedSessionKeys) {
             overtimeAlerts.cancelOvertimeAlert(passKey: key)
@@ -456,11 +538,22 @@ public final class FrictionRouter {
         configRevision += 1
     }
 
+    public func saveGuidedBreathingEnabled(_ enabled: Bool) {
+        configStore.updateGuidedBreathingEnabled(enabled)
+        configRevision += 1
+    }
+
+    public func saveRepeatOvertimeAlerts(_ enabled: Bool) {
+        configStore.updateRepeatOvertimeAlerts(enabled)
+        configRevision += 1
+    }
+
     @discardableResult
     public func resetStoredActivityData() -> Bool {
         guard canModifyExistingRules() else { return false }
         let sessionKeys = usageLogStore.resetAll()
-        let passKeys = passStore.revokeAllPasses()
+        let passKeys = passStore.revokeAllPasses(at: clock())
+        passStore.clearAllCooldowns()
         for key in Set(sessionKeys).union(passKeys) {
             overtimeAlerts.cancelOvertimeAlert(passKey: key)
         }
@@ -592,6 +685,10 @@ public final class FrictionRouter {
             guard !exists, normalized.isEnabled else { return false }
         }
         configStore.upsertApp(normalized)
+        if !normalized.isEnabled || normalized.cooldownMinutes == 0 {
+            passStore.clearCooldown(key: normalized.passKey)
+            passesRevision += 1
+        }
         configRevision += 1
         return true
     }
@@ -599,6 +696,10 @@ public final class FrictionRouter {
     @discardableResult
     public func deleteApp(id: UUID) -> Bool {
         guard canModifyExistingRules() else { return false }
+        if let existing = configStore.load().apps.first(where: { $0.id == id }) {
+            passStore.clearCooldown(key: existing.passKey)
+            passesRevision += 1
+        }
         configStore.deleteApp(id: id)
         configRevision += 1
         return true
@@ -690,12 +791,39 @@ public final class FrictionRouter {
         )
     }
 
+    public func streakSummary(at now: Date? = nil) -> StreakSummary {
+        _ = metricsRevision
+        return MetricsCalculator.streakSummary(
+            events: usageLogStore.allEvents(),
+            today: now ?? clock(),
+            calendar: calendar
+        )
+    }
+
+    public func monthlyCalendar(monthAnchor: Date, today: Date? = nil) -> MonthlyCalendarData {
+        _ = metricsRevision
+        return MetricsCalculator.monthlyCalendar(
+            events: usageLogStore.allEvents(),
+            monthAnchor: monthAnchor,
+            today: today ?? clock(),
+            calendar: calendar
+        )
+    }
+
     public func notificationAuthStatus() async -> NotificationAuthState {
         await overtimeAlerts.authorizationStatus()
     }
 
+    public func notificationDiagnostics() async -> NotificationDiagnostics {
+        await overtimeAlerts.diagnostics()
+    }
+
     public func requestNotificationPermission() async -> Bool {
         await overtimeAlerts.requestAuthorization()
+    }
+
+    public func sendTestNotification(afterSeconds: TimeInterval = 3) async -> Bool {
+        await overtimeAlerts.scheduleTestBannerAlert(afterSeconds: afterSeconds)
     }
 
     // MARK: - Private Helpers
@@ -726,6 +854,8 @@ public final class FrictionRouter {
                 kind = .blockedBySchedule
             case .appDailyCap, .groupDailyCap:
                 kind = .blockedByCap
+            case .cooldown:
+                kind = .blockedByCooldown
             }
         }
 

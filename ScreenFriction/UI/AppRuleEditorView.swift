@@ -18,6 +18,7 @@ public struct AppRuleEditorView: View {
     @State private var progressiveStepSeconds: Int
     @State private var maxHoldSeconds: Int
     @State private var passMinutes: Int
+    @State private var cooldownMinutes: Int
     @State private var hasDailyLimit: Bool
     @State private var dailyEntryLimit: Int
     @State private var isEmergencyOnCap: Bool
@@ -68,6 +69,7 @@ public struct AppRuleEditorView: View {
         _progressiveStepSeconds = State(initialValue: normalizedExisting?.progressiveStepSeconds ?? normDefaults.progressiveStepSeconds)
         _maxHoldSeconds = State(initialValue: normalizedExisting?.maxHoldSeconds ?? normDefaults.maxHoldSeconds)
         _passMinutes = State(initialValue: normalizedExisting?.passMinutes ?? normDefaults.passMinutes)
+        _cooldownMinutes = State(initialValue: normalizedExisting?.cooldownMinutes ?? normDefaults.cooldownMinutes)
         _hasDailyLimit = State(initialValue: (normalizedExisting?.dailyEntryLimit ?? normDefaults.dailyEntryLimit) != nil)
         _dailyEntryLimit = State(initialValue: normalizedExisting?.dailyEntryLimit ?? normDefaults.dailyEntryLimit ?? 3)
         _isEmergencyOnCap = State(initialValue: emergencyMode)
@@ -207,6 +209,21 @@ public struct AppRuleEditorView: View {
                             in: 1...60,
                             step: 1
                         )
+                        ThresholdStopSliderRow(
+                            title: "Enfriamiento entre ingresos",
+                            valueText: cooldownMinutes == 0
+                                ? "Sin enfriamiento"
+                                : ThresholdFormatting.durationMinutes(cooldownMinutes),
+                            value: $cooldownMinutes,
+                            stops: GlobalRuleDefaults.cooldownStops,
+                            tint: cooldownMinutes > 0 ? ThresholdTheme.accentOchre : ThresholdTheme.accentSage
+                        )
+                        if cooldownMinutes > 0 {
+                            Text("Al vencer el pase (o cerrar la app), queda bloqueada durante este tiempo.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(ThresholdTheme.inkSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     .listRowBackground(ThresholdTheme.bgCard)
 
@@ -309,6 +326,7 @@ public struct AppRuleEditorView: View {
                             progressiveStepSeconds: progressiveStepSeconds,
                             maxHoldSeconds: max(baseHoldSeconds, maxHoldSeconds),
                             passMinutes: passMinutes,
+                            cooldownMinutes: cooldownMinutes,
                             dailyEntryLimit: hasDailyLimit ? dailyEntryLimit : nil,
                             capBehavior: cap,
                             overtimeAlertEnabled: overtimeAlertEnabled,

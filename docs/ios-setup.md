@@ -4,7 +4,7 @@ ScreenFriction v2 es una app nativa SwiftUI (`$0/año`, compilada en GitHub Acti
 
 ---
 
-## 1. Instalar `ScreenFriction.ipa` (v2.3.0)
+## 1. Instalar `ScreenFriction.ipa` (v2.4.0)
 
 1. Descargá el artefacto **`ScreenFriction-ipa`** desde GitHub Actions (**Actions → Build iOS IPA → Artifacts**) o por terminal:
    ```bash
@@ -12,10 +12,10 @@ ScreenFriction v2 es una app nativa SwiftUI (`$0/año`, compilada en GitHub Acti
    ```
 2. En **`iloader`** (`~/Applications/iloader-linux-amd64.AppImage`), elegí `ScreenFriction.ipa` e instalalo por USB.
 3. Abrí **ScreenFriction** una vez desde el Home Screen:
-   - En la pestaña **Ajustes**, elegí tu tema (**Sistema / Claro / Oscuro**), tocá **Permitir notificaciones**, ajustá tus **Defaults globales** y usá **Probar pausa** o **Restablecer datos** cuando lo necesites.
-   - Agregá tus apps protegidas, grupos compartidos y horarios directamente desde **Reglas** (con sliders sin saltos de línea, slider de 2 extremos para franjas horarias y guía `(i)` para Bloqueo total vs Pausa estricta).
-   - En **Hoy**, el botón **Revocar todos** desactiva de golpe todos los pases vigentes (y se muestra grisado cuando no hay pases activos).
-   - Opcional: activá **Bloqueo de configuración (Modo Estricto)** en **Ajustes** para impedir editar, borrar o restablecer métricas/reglas existentes fuera de tu ventana semanal elegida o tras una espera diferida (5 min a 72 h). Mientras esté activo aparece un banner compacto en **Reglas** para ir directo a **Ajustes**, y seguís pudiendo sumar apps, grupos (solo con apps sin grupo) y horarios nuevos, cambiar el tema visual, probar pausas o revocar pases en **Hoy**.
+   - En la pestaña **Ajustes**, elegí tu tema (**Sistema / Claro / Oscuro**), activá o ajustá **Respiración guiada y hápticos**, tocá **Permitir notificaciones** y verificá que aparezca **Tira fija** (si figura *Temporal* o *Sin tiras*, tocá **Abrir Ajustes de iOS** y cambiá **Estilo de tira → Persistente**; si usás un Modo Concentración como *Sueño*, agregá ScreenFriction a *Apps permitidas* y validalo con **Probar aviso en 3 s**).
+   - Agregá tus apps protegidas (con pausa progresiva y **enfriamiento entre ingresos** de `0` a `4 h`), grupos compartidos y horarios directamente desde **Reglas**.
+   - En **Hoy**, ves tus pases activos (**Revocar todos**), tus apps en enfriamiento con cuenta regresiva en vivo y tu racha actual; en **Métricas**, podés recorrer tu **calendario mensual** tocando cada día para ver el detalle.
+   - Opcional: activá **Bloqueo de configuración (Modo Estricto)** en **Ajustes** para impedir editar, borrar o restablecer métricas/reglas existentes fuera de tu ventana semanal elegida o tras una espera diferida (5 min a 72 h). Mientras esté activo aparece un banner compacto en **Reglas** para ir directo a **Ajustes**, y seguís pudiendo sumar apps, grupos (solo con apps sin grupo) y horarios nuevos, cambiar el tema o respiración guiada, probar pausas o revocar pases en **Hoy**.
 
 ---
 

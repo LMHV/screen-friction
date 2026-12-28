@@ -84,6 +84,7 @@ public final class ConfigStore: @unchecked Sendable {
                     progressiveStepSeconds: normalized.progressiveStepSeconds,
                     maxHoldSeconds: normalized.maxHoldSeconds,
                     passMinutes: normalized.passMinutes,
+                    cooldownMinutes: normalized.cooldownMinutes,
                     dailyEntryLimit: normalized.dailyEntryLimit,
                     capBehavior: normalized.capBehavior,
                     overtimeAlertEnabled: normalized.overtimeAlertEnabled,
@@ -214,6 +215,22 @@ public final class ConfigStore: @unchecked Sendable {
         withLock {
             var config = loadLocked()
             config.appearance = appearance
+            saveLocked(config)
+        }
+    }
+
+    public func updateGuidedBreathingEnabled(_ enabled: Bool) {
+        withLock {
+            var config = loadLocked()
+            config.guidedBreathingEnabled = enabled
+            saveLocked(config)
+        }
+    }
+
+    public func updateRepeatOvertimeAlerts(_ enabled: Bool) {
+        withLock {
+            var config = loadLocked()
+            config.repeatOvertimeAlerts = enabled
             saveLocked(config)
         }
     }

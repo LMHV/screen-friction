@@ -97,4 +97,121 @@ final class MetricsCalculatorTests: XCTestCase {
         XCTAssertEqual(summary.perAppBreakdown[1].emergencyCount, 1)
         XCTAssertEqual(summary.perAppBreakdown[1].estimatedMinutesUsed, 5)
     }
+
+    func testStreakSummaryTracksZeroOpenDaysResetsOnEmergencyAndHandlesEmpty() {
+        let cal = Self.utcCalendar()
+        let today = Self.utcDate(year: 2026, month: 12, day: 28)
+
+        let empty = MetricsCalculator.streakSummary(events: [], today: today, calendar: cal)
+        XCTAssertEqual(empty.currentStreakDays, 0)
+        XCTAssertEqual(empty.bestStreakDays, 0)
+        XCTAssertEqual(empty.totalTrackedDays, 0)
+        XCTAssertNil(empty.firstTrackedDay)
+
+        func ev(day: Int, kind: UsageEventKind) -> UsageEvent {
+            let d = Self.utcDate(year: 2026, month: 12, day: day)
+            return UsageEvent(
+                timestamp: d,
+                dayKey: UsageLogStore.dayKey(for: d, calendar: cal),
+                passKey: "binance",
+                appName: "Binance",
+                kind: kind,
+                holdSecondsWaited: 10
+            )
+        }
+
+        // Tracked from Dec 20 through Dec 28 (9 days):
+        // Dec 20..23 = 4 clean days (21 & 22 have 0 events -> keep streak alive!)
+        // Dec 24 = emergencyEntered -> breaks streak (best = 4)
+        // Dec 25..28 = 4 days (Dec 26 has 0 events, Dec 27 blockedByCooldown) -> current = 4, best = 4
+        let events = [
+            ev(day: 20, kind: .resisted),
+            ev(day: 23, kind: .entered),
+            ev(day: 24, kind: .emergencyEntered),
+            ev(day: 25, kind: .resisted),
+            ev(day: 27, kind: .blockedByCooldown),
+        ]
+        let summary = MetricsCalculator.streakSummary(events: events, today: today, calendar: cal)
+        XCTAssertEqual(summary.totalTrackedDays, 9)
+        XCTAssertEqual(summary.currentStreakDays, 4)
+        XCTAssertEqual(summary.bestStreakDays, 4)
+        XCTAssertEqual(summary.firstTrackedDay, Self.utcDate(year: 2026, month: 12, day: 20, hour: 0))
+
+        // Emergency on today resets current streak to 0 while keeping bestStreakDays = 4
+        let brokenToday = MetricsCalculator.streakSummary(
+            events: events + [ev(day: 28, kind: .emergencyEntered)],
+            today: today,
+            calendar: cal
+        )
+        XCTAssertEqual(brokenToday.currentStreakDays, 0)
+        XCTAssertEqual(brokenToday.bestStreakDays, 4)
+    }
+
+    func testMonthlyCalendarLeadingSlotsStatusesAndBlockedByCooldown() {
+        let cal = Self.utcCalendar()
+        // Dec 2026: Dec 1 is Tuesday -> Monday-first leadingEmptySlots == 1
+        let today = Self.utcDate(year: 2026, month: 12, day: 28)
+
+        func ev(day: Int, kind: UsageEventKind, passMinutes: Int? = nil) -> UsageEvent {
+            let d = Self.utcDate(year: 2026, month: 12, day: day)
+            return UsageEvent(
+                timestamp: d,
+                dayKey: UsageLogStore.dayKey(for: d, calendar: cal),
+                passKey: "binance",
+                appName: "Binance",
+                kind: kind,
+                holdSecondsWaited: 10,
+                passMinutesGranted: passMinutes
+            )
+        }
+
+        let events = [
+            // Dec 24: clean (1 blockedByCooldown -> counts as resisted, 0 entries)
+            ev(day: 24, kind: .blockedByCooldown),
+            // Dec 25: 0 events -> still clean because tracked since Dec 24
+            // Dec 26: balanced (2 entered > 1 resisted, 0 emergency)
+            ev(day: 26, kind: .resisted),
+            ev(day: 26, kind: .entered, passMinutes: 5),
+            ev(day: 26, kind: .entered, passMinutes: 5),
+            // Dec 27: exceeded (emergencyEntered)
+            ev(day: 27, kind: .emergencyEntered, passMinutes: 5),
+            // Dec 28 (today): clean (1 resisted, 1 entered -> resisted >= entered)
+            ev(day: 28, kind: .resisted),
+            ev(day: 28, kind: .entered, passMinutes: 5),
+        ]
+
+        let dec = MetricsCalculator.monthlyCalendar(
+            events: events,
+            monthAnchor: today,
+            today: today,
+            calendar: cal
+        )
+
+        XCTAssertEqual(dec.leadingEmptySlots, 1) // Dec 1, 2026 is Tuesday
+        XCTAssertEqual(dec.days.count, 31)
+        XCTAssertEqual(dec.days[22].status, .noData)     // Dec 23 (before Dec 24)
+        XCTAssertEqual(dec.days[23].status, .clean)      // Dec 24
+        XCTAssertEqual(dec.days[23].resisted, 1)
+        XCTAssertEqual(dec.days[24].status, .clean)      // Dec 25 (0 opens)
+        XCTAssertEqual(dec.days[25].status, .balanced)   // Dec 26
+        XCTAssertEqual(dec.days[25].estimatedMinutesUsed, 10)
+        XCTAssertEqual(dec.days[26].status, .exceeded)   // Dec 27
+        XCTAssertEqual(dec.days[26].emergencyCount, 1)
+        XCTAssertEqual(dec.days[27].status, .clean)      // Dec 28 (today)
+        XCTAssertTrue(dec.days[27].isToday)
+        XCTAssertEqual(dec.days[28].status, .future)     // Dec 29
+        XCTAssertEqual(dec.cleanDaysCount, 3)            // Dec 24, 25, 28
+        XCTAssertEqual(dec.withinLimitDaysCount, 4)      // Dec 24, 25, 26, 28
+        XCTAssertEqual(dec.exceededDaysCount, 1)         // Dec 27
+
+        // Feb 2026 starts on Sunday -> leadingEmptySlots == 6, 28 days
+        let feb = MetricsCalculator.monthlyCalendar(
+            events: events,
+            monthAnchor: Self.utcDate(year: 2026, month: 2, day: 15),
+            today: today,
+            calendar: cal
+        )
+        XCTAssertEqual(feb.leadingEmptySlots, 6)
+        XCTAssertEqual(feb.days.count, 28)
+    }
 }

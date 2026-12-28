@@ -328,4 +328,89 @@ final class PolicyEngineTests: XCTestCase {
             XCTFail("Expected pause plan for legacy Lemon Cash rule")
         }
     }
+
+    func testCooldownHardBlocksWithCorrectPrecedenceAndExpiresAtBoundary() {
+        let cal = Self.utcCalendar()
+        let now = Self.utcDate(year: 2026, month: 12, day: 28, hour: 12, minute: 0)
+        let cooldownEnd = now.addingTimeInterval(900) // +15 min
+
+        var config = ScreenFrictionConfig.initialSeed()
+        config.apps[0].cooldownMinutes = 15
+        config.apps[0].dailyEntryLimit = 3
+        config.apps[0].capBehavior = .emergencyHold(seconds: 60)
+
+        // 1. Cooldown blocks even when emergency cap is exhausted
+        let blockedByCooldown = PolicyEngine.evaluate(
+            appName: "Binance",
+            config: config,
+            hasActivePass: false,
+            cooldownUntil: cooldownEnd,
+            entriesTodayForApp: 3,
+            entriesTodayForGroup: 0,
+            now: now,
+            calendar: cal
+        )
+        XCTAssertEqual(
+            blockedByCooldown,
+            .blocked(BlockedContext(
+                appName: "Binance",
+                passKey: "binance",
+                groupID: nil,
+                reason: .cooldown(until: cooldownEnd)
+            ))
+        )
+
+        // 2. Hard-block daily cap takes precedence over cooldown
+        config.apps[0].capBehavior = .hardBlock
+        let hardCapWins = PolicyEngine.evaluate(
+            appName: "Binance",
+            config: config,
+            hasActivePass: false,
+            cooldownUntil: cooldownEnd,
+            entriesTodayForApp: 3,
+            entriesTodayForGroup: 0,
+            now: now,
+            calendar: cal
+        )
+        XCTAssertEqual(
+            hardCapWins,
+            .blocked(BlockedContext(
+                appName: "Binance",
+                passKey: "binance",
+                groupID: nil,
+                reason: .appDailyCap(used: 3, limit: 3)
+            ))
+        )
+
+        // 3. Active pass overrides cooldown
+        let passWins = PolicyEngine.evaluate(
+            appName: "Binance",
+            config: config,
+            hasActivePass: true,
+            cooldownUntil: cooldownEnd,
+            entriesTodayForApp: 1,
+            entriesTodayForGroup: 0,
+            now: now,
+            calendar: cal
+        )
+        XCTAssertEqual(passWins, .allowSilently)
+
+        // 4. At exact cooldown expiry boundary (now == cooldownEnd), normal pause resumes with cooldownMinutes propagated
+        let afterExpiry = PolicyEngine.evaluate(
+            appName: "Binance",
+            config: config,
+            hasActivePass: false,
+            cooldownUntil: cooldownEnd,
+            entriesTodayForApp: 1,
+            entriesTodayForGroup: 0,
+            now: cooldownEnd,
+            calendar: cal
+        )
+        if case let .pause(plan) = afterExpiry {
+            XCTAssertEqual(plan.cooldownMinutes, 15)
+            XCTAssertFalse(plan.isEmergency)
+        } else {
+            XCTFail("Expected normal pause once cooldown expires")
+        }
+    }
 }

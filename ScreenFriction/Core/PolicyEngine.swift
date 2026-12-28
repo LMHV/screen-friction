@@ -4,6 +4,7 @@ public enum BlockedReason: Equatable, Sendable {
     case schedule(name: String, endsAtMinute: Int?)
     case appDailyCap(used: Int, limit: Int)
     case groupDailyCap(groupName: String, used: Int, limit: Int)
+    case cooldown(until: Date)
 }
 
 public struct BlockedContext: Equatable, Sendable {
@@ -31,6 +32,7 @@ public struct PausePlan: Equatable, Sendable {
     public let groupID: UUID?
     public let holdSeconds: Int
     public let passMinutes: Int
+    public let cooldownMinutes: Int
     public let entriesUsedToday: Int
     public let dailyEntryLimit: Int?
     public let groupName: String?
@@ -48,6 +50,7 @@ public struct PausePlan: Equatable, Sendable {
         groupID: UUID?,
         holdSeconds: Int,
         passMinutes: Int,
+        cooldownMinutes: Int = 0,
         entriesUsedToday: Int,
         dailyEntryLimit: Int?,
         groupName: String?,
@@ -64,6 +67,7 @@ public struct PausePlan: Equatable, Sendable {
         self.groupID = groupID
         self.holdSeconds = holdSeconds
         self.passMinutes = passMinutes
+        self.cooldownMinutes = cooldownMinutes
         self.entriesUsedToday = entriesUsedToday
         self.dailyEntryLimit = dailyEntryLimit
         self.groupName = groupName
@@ -127,6 +131,7 @@ public enum PolicyEngine: Sendable {
         appName: String,
         config: ScreenFrictionConfig,
         hasActivePass: Bool,
+        cooldownUntil: Date? = nil,
         entriesTodayForApp: Int,
         entriesTodayForGroup: Int,
         now: Date,
@@ -206,7 +211,7 @@ public enum PolicyEngine: Sendable {
         }()
 
         if appCapExhausted || groupCapExhausted {
-            // Hard block takes precedence over emergency hold if either exhausted cap specifies hard block
+            // Hard block takes precedence over cooldown and emergency hold if either exhausted cap specifies hard block
             if groupCapExhausted, let group = activeGroup, group.capBehavior == .hardBlock {
                 return .blocked(
                     BlockedContext(
@@ -231,7 +236,21 @@ public enum PolicyEngine: Sendable {
                     )
                 )
             }
+        }
 
+        // 3. Enforce per-app cooldown hard block (Option A) before emergency or normal pauses
+        if let cooldownUntil, cooldownUntil > now {
+            return .blocked(
+                BlockedContext(
+                    appName: resolvedRule.displayName,
+                    passKey: resolvedRule.passKey,
+                    groupID: activeGroup?.id,
+                    reason: .cooldown(until: cooldownUntil)
+                )
+            )
+        }
+
+        if appCapExhausted || groupCapExhausted {
             // Both exhausted caps (or the single exhausted cap) use emergencyHold
             var emergencySeconds = 0
             var capLabelParts: [String] = []
@@ -254,6 +273,7 @@ public enum PolicyEngine: Sendable {
                     groupID: activeGroup?.id,
                     holdSeconds: max(1, finalHold),
                     passMinutes: resolvedRule.passMinutes,
+                    cooldownMinutes: resolvedRule.cooldownMinutes,
                     entriesUsedToday: safeAppEntries,
                     dailyEntryLimit: resolvedRule.dailyEntryLimit,
                     groupName: activeGroup?.name,
@@ -268,7 +288,7 @@ public enum PolicyEngine: Sendable {
             )
         }
 
-        // 3. Normal pause with progressive friction
+        // 4. Normal pause with progressive friction
         let progressionCount = (activeGroup?.shareProgressiveFriction == true) ? safeGroupEntries : safeAppEntries
         let rawProgressive = resolvedRule.baseHoldSeconds + resolvedRule.progressiveStepSeconds * progressionCount
         let progressiveHold = min(resolvedRule.maxHoldSeconds, max(resolvedRule.baseHoldSeconds, rawProgressive))
@@ -281,6 +301,7 @@ public enum PolicyEngine: Sendable {
                 groupID: activeGroup?.id,
                 holdSeconds: finalHold,
                 passMinutes: resolvedRule.passMinutes,
+                cooldownMinutes: resolvedRule.cooldownMinutes,
                 entriesUsedToday: safeAppEntries,
                 dailyEntryLimit: resolvedRule.dailyEntryLimit,
                 groupName: activeGroup?.name,

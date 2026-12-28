@@ -14,6 +14,20 @@ public struct ActivePass: Identifiable, Equatable, Sendable {
     }
 }
 
+public struct ActiveCooldown: Identifiable, Equatable, Sendable {
+    public let passKey: String
+    public let displayName: String
+    public let endsAt: Date
+
+    public var id: String { passKey }
+
+    public init(passKey: String, displayName: String, endsAt: Date) {
+        self.passKey = passKey
+        self.displayName = displayName
+        self.endsAt = endsAt
+    }
+}
+
 public final class PassStore: @unchecked Sendable {
     public static let shared = PassStore()
     public static let defaultPassMinutes = 5
@@ -23,10 +37,36 @@ public final class PassStore: @unchecked Sendable {
     private struct StoredPass: Codable {
         let displayName: String
         let expiresAt: TimeInterval
+        let cooldownMinutes: Int
+
+        private enum CodingKeys: String, CodingKey {
+            case displayName
+            case expiresAt
+            case cooldownMinutes
+        }
+
+        init(displayName: String, expiresAt: TimeInterval, cooldownMinutes: Int = 0) {
+            self.displayName = displayName
+            self.expiresAt = expiresAt
+            self.cooldownMinutes = cooldownMinutes
+        }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            self.displayName = try container.decode(String.self, forKey: .displayName)
+            self.expiresAt = try container.decode(TimeInterval.self, forKey: .expiresAt)
+            self.cooldownMinutes = try container.decodeIfPresent(Int.self, forKey: .cooldownMinutes) ?? 0
+        }
+    }
+
+    private struct StoredCooldown: Codable {
+        let displayName: String
+        let endsAt: TimeInterval
     }
 
     private let defaults: UserDefaults
     private let storageKey: String
+    private let cooldownStorageKey: String
     private let clock: @Sendable () -> Date
     private let lock = NSLock()
 
@@ -37,6 +77,7 @@ public final class PassStore: @unchecked Sendable {
     ) {
         self.defaults = defaults
         self.storageKey = storageKey
+        self.cooldownStorageKey = "\(storageKey).cooldowns"
         self.clock = clock
     }
 
@@ -60,10 +101,12 @@ public final class PassStore: @unchecked Sendable {
     public func grantPass(
         for appName: String,
         minutes: Int = PassStore.defaultPassMinutes,
+        cooldownMinutes: Int = 0,
         at now: Date? = nil
     ) {
         let referenceDate = now ?? clock()
         let clampedMinutes = Self.clampMinutes(minutes)
+        let clampedCooldown = GlobalRuleDefaults.clampCooldownMinutes(cooldownMinutes)
         let sanitizedName = AppNameSanitizer.sanitize(appName)
         let key = AppNameSanitizer.passKey(for: sanitizedName)
         let expiresAt = referenceDate.addingTimeInterval(TimeInterval(clampedMinutes * 60))
@@ -72,35 +115,125 @@ public final class PassStore: @unchecked Sendable {
             var map = loadMapLocked()
             map[key] = StoredPass(
                 displayName: sanitizedName,
-                expiresAt: expiresAt.timeIntervalSince1970
+                expiresAt: expiresAt.timeIntervalSince1970,
+                cooldownMinutes: clampedCooldown
             )
             saveMapLocked(map)
+
+            var cooldowns = loadCooldownMapLocked()
+            if clampedCooldown > 0 {
+                let endsAt = expiresAt.addingTimeInterval(TimeInterval(clampedCooldown * 60))
+                cooldowns[key] = StoredCooldown(
+                    displayName: sanitizedName,
+                    endsAt: endsAt.timeIntervalSince1970
+                )
+            } else {
+                cooldowns.removeValue(forKey: key)
+            }
+            saveCooldownMapLocked(cooldowns)
         }
     }
 
-    public func revokePass(for appName: String) {
-        revokePass(key: AppNameSanitizer.passKey(for: appName))
+    /// Adjusts an active pass's post-pass cooldown to count from early app close (`EndAppSessionIntent`)
+    /// while leaving the active pass alive for brief switches (e.g. 2FA).
+    public func adjustCooldownOnEarlyClose(for appName: String, at now: Date? = nil) {
+        let referenceTime = (now ?? clock()).timeIntervalSince1970
+        let key = AppNameSanitizer.passKey(for: appName)
+
+        withLock {
+            let map = loadMapLocked()
+            guard let entry = map[key],
+                  entry.expiresAt > referenceTime,
+                  entry.cooldownMinutes > 0
+            else {
+                return
+            }
+
+            let cooldownSeconds = TimeInterval(entry.cooldownMinutes * 60)
+            let adjustedEnd = min(entry.expiresAt + cooldownSeconds, referenceTime + cooldownSeconds)
+            var cooldowns = loadCooldownMapLocked()
+            cooldowns[key] = StoredCooldown(
+                displayName: entry.displayName,
+                endsAt: adjustedEnd
+            )
+            saveCooldownMapLocked(cooldowns)
+        }
     }
 
-    public func revokePass(key: String) {
+    /// Restores the full post-pass cooldown if the user silently reopens the app while its pass is still active.
+    public func restoreCooldownOnSilentReopen(for appName: String, at now: Date? = nil) {
+        let referenceTime = (now ?? clock()).timeIntervalSince1970
+        let key = AppNameSanitizer.passKey(for: appName)
+
+        withLock {
+            let map = loadMapLocked()
+            guard let entry = map[key],
+                  entry.expiresAt > referenceTime,
+                  entry.cooldownMinutes > 0
+            else {
+                return
+            }
+
+            let fullEnd = entry.expiresAt + TimeInterval(entry.cooldownMinutes * 60)
+            var cooldowns = loadCooldownMapLocked()
+            cooldowns[key] = StoredCooldown(
+                displayName: entry.displayName,
+                endsAt: fullEnd
+            )
+            saveCooldownMapLocked(cooldowns)
+        }
+    }
+
+    public func revokePass(for appName: String, at now: Date? = nil) {
+        revokePass(key: AppNameSanitizer.passKey(for: appName), at: now)
+    }
+
+    public func revokePass(key: String, at now: Date? = nil) {
         let normalizedKey = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !normalizedKey.isEmpty else { return }
+        let referenceTime = (now ?? clock()).timeIntervalSince1970
 
         withLock {
             var map = loadMapLocked()
-            if map.removeValue(forKey: normalizedKey) != nil {
-                saveMapLocked(map)
+            guard let removed = map.removeValue(forKey: normalizedKey) else {
+                return
+            }
+            saveMapLocked(map)
+
+            if removed.cooldownMinutes > 0, removed.expiresAt > referenceTime {
+                let cooldownSeconds = TimeInterval(removed.cooldownMinutes * 60)
+                var cooldowns = loadCooldownMapLocked()
+                cooldowns[normalizedKey] = StoredCooldown(
+                    displayName: removed.displayName,
+                    endsAt: referenceTime + cooldownSeconds
+                )
+                saveCooldownMapLocked(cooldowns)
             }
         }
     }
 
     @discardableResult
-    public func revokeAllPasses() -> [String] {
-        withLock {
+    public func revokeAllPasses(at now: Date? = nil) -> [String] {
+        let referenceTime = (now ?? clock()).timeIntervalSince1970
+
+        return withLock {
             let map = loadMapLocked()
             guard !map.isEmpty else { return [] }
             let keys = Array(map.keys)
             saveMapLocked([:])
+
+            var cooldowns = loadCooldownMapLocked()
+            var cooldownsChanged = false
+            for (key, entry) in map where entry.cooldownMinutes > 0 && entry.expiresAt > referenceTime {
+                cooldowns[key] = StoredCooldown(
+                    displayName: entry.displayName,
+                    endsAt: referenceTime + TimeInterval(entry.cooldownMinutes * 60)
+                )
+                cooldownsChanged = true
+            }
+            if cooldownsChanged {
+                saveCooldownMapLocked(cooldowns)
+            }
             return keys
         }
     }
@@ -137,6 +270,82 @@ public final class PassStore: @unchecked Sendable {
         }
     }
 
+    public func activeCooldownEnd(for appName: String, at now: Date? = nil) -> Date? {
+        let referenceTime = (now ?? clock()).timeIntervalSince1970
+        let key = AppNameSanitizer.passKey(for: appName)
+
+        return withLock {
+            let passes = loadMapLocked()
+            if let pass = passes[key], pass.expiresAt > referenceTime {
+                return nil
+            }
+            var cooldowns = loadCooldownMapLocked()
+            guard let entry = cooldowns[key] else {
+                return nil
+            }
+            if entry.endsAt <= referenceTime {
+                cooldowns.removeValue(forKey: key)
+                saveCooldownMapLocked(cooldowns)
+                return nil
+            }
+            return Date(timeIntervalSince1970: entry.endsAt)
+        }
+    }
+
+    public func activeCooldowns(at now: Date? = nil) -> [ActiveCooldown] {
+        let referenceTime = (now ?? clock()).timeIntervalSince1970
+
+        return withLock {
+            let passes = loadMapLocked()
+            var cooldowns = loadCooldownMapLocked()
+            let expiredKeys = cooldowns.compactMap { key, value in
+                value.endsAt <= referenceTime ? key : nil
+            }
+            if !expiredKeys.isEmpty {
+                for key in expiredKeys {
+                    cooldowns.removeValue(forKey: key)
+                }
+                saveCooldownMapLocked(cooldowns)
+            }
+
+            return cooldowns
+                .compactMap { key, value -> ActiveCooldown? in
+                    if let pass = passes[key], pass.expiresAt > referenceTime {
+                        return nil
+                    }
+                    return ActiveCooldown(
+                        passKey: key,
+                        displayName: value.displayName,
+                        endsAt: Date(timeIntervalSince1970: value.endsAt)
+                    )
+                }
+                .sorted { lhs, rhs in
+                    if lhs.endsAt != rhs.endsAt {
+                        return lhs.endsAt < rhs.endsAt
+                    }
+                    return lhs.passKey < rhs.passKey
+                }
+        }
+    }
+
+    public func clearCooldown(key: String) {
+        let normalizedKey = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalizedKey.isEmpty else { return }
+
+        withLock {
+            var cooldowns = loadCooldownMapLocked()
+            if cooldowns.removeValue(forKey: normalizedKey) != nil {
+                saveCooldownMapLocked(cooldowns)
+            }
+        }
+    }
+
+    public func clearAllCooldowns() {
+        withLock {
+            saveCooldownMapLocked([:])
+        }
+    }
+
     private func withLock<T>(_ body: () -> T) -> T {
         lock.lock()
         defer { lock.unlock() }
@@ -157,6 +366,23 @@ public final class PassStore: @unchecked Sendable {
         }
         if let data = try? JSONEncoder().encode(map) {
             defaults.set(data, forKey: storageKey)
+        }
+    }
+
+    private func loadCooldownMapLocked() -> [String: StoredCooldown] {
+        guard let data = defaults.data(forKey: cooldownStorageKey) else {
+            return [:]
+        }
+        return (try? JSONDecoder().decode([String: StoredCooldown].self, from: data)) ?? [:]
+    }
+
+    private func saveCooldownMapLocked(_ map: [String: StoredCooldown]) {
+        if map.isEmpty {
+            defaults.removeObject(forKey: cooldownStorageKey)
+            return
+        }
+        if let data = try? JSONEncoder().encode(map) {
+            defaults.set(data, forKey: cooldownStorageKey)
         }
     }
 }
