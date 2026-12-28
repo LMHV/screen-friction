@@ -4,8 +4,8 @@ public struct ScheduleEditorView: View {
     private let existingSchedule: ProtectedSchedule?
     private let apps: [AppRule]
     private let groups: [AppGroup]
-    private let onSave: (ProtectedSchedule) -> Void
-    private let onDelete: ((UUID) -> Void)?
+    private let onSave: (ProtectedSchedule) -> Bool
+    private let onDelete: ((UUID) -> Bool)?
 
     @Environment(\.dismiss) private var dismiss
 
@@ -19,6 +19,7 @@ public struct ScheduleEditorView: View {
     @State private var selectedGroupIDs: Set<UUID>
     @State private var isStrictHold: Bool
     @State private var strictHoldSeconds: Int
+    @State private var showLockedRejectionAlert: Bool = false
 
     private static let weekdayButtons: [(id: Int, label: String)] = [
         (2, "L"), (3, "M"), (4, "X"), (5, "J"), (6, "V"), (7, "S"), (1, "D"),
@@ -28,8 +29,8 @@ public struct ScheduleEditorView: View {
         existingSchedule: ProtectedSchedule?,
         apps: [AppRule],
         groups: [AppGroup],
-        onSave: @escaping (ProtectedSchedule) -> Void,
-        onDelete: ((UUID) -> Void)? = nil
+        onSave: @escaping (ProtectedSchedule) -> Bool,
+        onDelete: ((UUID) -> Bool)? = nil
     ) {
         self.existingSchedule = existingSchedule
         self.apps = apps
@@ -196,8 +197,11 @@ public struct ScheduleEditorView: View {
                     if let existingSchedule, let onDelete {
                         Section {
                             Button(role: .destructive) {
-                                onDelete(existingSchedule.id)
-                                dismiss()
+                                if onDelete(existingSchedule.id) {
+                                    dismiss()
+                                } else {
+                                    showLockedRejectionAlert = true
+                                }
                             } label: {
                                 Text("Eliminar horario")
                                     .frame(maxWidth: .infinity, alignment: .center)
@@ -233,12 +237,20 @@ public struct ScheduleEditorView: View {
                             targetScope: scope,
                             enforcement: enforcement
                         ).normalized()
-                        onSave(saved)
-                        dismiss()
+                        if onSave(saved) {
+                            dismiss()
+                        } else {
+                            showLockedRejectionAlert = true
+                        }
                     }
                     .disabled(!canSave)
                     .foregroundStyle(canSave ? ThresholdTheme.accentSage : ThresholdTheme.inkMuted)
                 }
+            }
+            .alert("Configuración bloqueada", isPresented: $showLockedRejectionAlert) {
+                Button("Entendido", role: .cancel) {}
+            } message: {
+                Text("El bloqueo se activó antes de guardar tus cambios.")
             }
         }
         .preferredColorScheme(.dark)

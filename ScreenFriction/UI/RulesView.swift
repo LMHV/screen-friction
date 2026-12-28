@@ -203,6 +203,12 @@ public struct RulesView: View {
                                 }
                                 .buttonStyle(OchreGhostButtonStyle(isEnabled: true))
                             }
+
+                            if notificationStatus != .authorized {
+                                Text("Activá las notificaciones abajo si querés aviso cuando termine la espera.")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(ThresholdTheme.inkSecondary)
+                            }
                         }
 
                         Text("Podés seguir agregando apps, grupos y horarios nuevos.")
@@ -269,7 +275,7 @@ public struct RulesView: View {
                                     .font(.system(size: 13).monospacedDigit())
                                     .foregroundStyle(ThresholdTheme.inkSecondary)
                             } else {
-                                Text("Ventana semanal activa durante todo el día.")
+                                Text("Ventana semanal de 24 horas activa.")
                                     .font(.system(size: 13))
                                     .foregroundStyle(ThresholdTheme.inkSecondary)
                             }
@@ -378,18 +384,16 @@ public struct RulesView: View {
                 .opacity(canModify ? 1.0 : 0.45)
             }
         }
-        .contextMenu {
-            if canModify {
-                Button {
-                    activeSheet = .editApp(app)
-                } label: {
-                    Label("Editar", systemImage: "pencil")
-                }
-                Button(role: .destructive) {
-                    router.deleteApp(id: app.id)
-                } label: {
-                    Label("Eliminar regla", systemImage: "trash")
-                }
+        .conditionalContextMenu(enabled: canModify) {
+            Button {
+                activeSheet = .editApp(app)
+            } label: {
+                Label("Editar", systemImage: "pencil")
+            }
+            Button(role: .destructive) {
+                router.deleteApp(id: app.id)
+            } label: {
+                Label("Eliminar regla", systemImage: "trash")
             }
         }
     }
@@ -468,18 +472,16 @@ public struct RulesView: View {
                             .buttonStyle(.plain)
                             .disabled(!canModify)
                         }
-                        .contextMenu {
-                            if canModify {
-                                Button {
-                                    activeSheet = .editGroup(group)
-                                } label: {
-                                    Label("Editar", systemImage: "pencil")
-                                }
-                                Button(role: .destructive) {
-                                    router.deleteGroup(id: group.id)
-                                } label: {
-                                    Label("Eliminar grupo", systemImage: "trash")
-                                }
+                        .conditionalContextMenu(enabled: canModify) {
+                            Button {
+                                activeSheet = .editGroup(group)
+                            } label: {
+                                Label("Editar", systemImage: "pencil")
+                            }
+                            Button(role: .destructive) {
+                                router.deleteGroup(id: group.id)
+                            } label: {
+                                Label("Eliminar grupo", systemImage: "trash")
                             }
                         }
                     }
@@ -556,18 +558,16 @@ public struct RulesView: View {
                                 .opacity(canModify ? 1.0 : 0.45)
                             }
                         }
-                        .contextMenu {
-                            if canModify {
-                                Button {
-                                    activeSheet = .editSchedule(schedule)
-                                } label: {
-                                    Label("Editar", systemImage: "pencil")
-                                }
-                                Button(role: .destructive) {
-                                    router.deleteSchedule(id: schedule.id)
-                                } label: {
-                                    Label("Eliminar horario", systemImage: "trash")
-                                }
+                        .conditionalContextMenu(enabled: canModify) {
+                            Button {
+                                activeSheet = .editSchedule(schedule)
+                            } label: {
+                                Label("Editar", systemImage: "pencil")
+                            }
+                            Button(role: .destructive) {
+                                router.deleteSchedule(id: schedule.id)
+                            } label: {
+                                Label("Eliminar horario", systemImage: "trash")
                             }
                         }
                     }
@@ -681,6 +681,7 @@ public struct RulesView: View {
                 defaults: config.defaults,
                 existingPassKeys: Set(config.apps.map(\.passKey)),
                 groups: config.groups,
+                isSettingsLocked: !router.canModifyExistingRules(),
                 onSave: { router.saveApp($0) }
             )
         case let .editApp(rule):
@@ -697,7 +698,18 @@ public struct RulesView: View {
                 existingGroup: nil,
                 availableApps: config.apps,
                 isSettingsLocked: !router.canModifyExistingRules(),
-                onSave: { group, members in router.saveGroup(group, memberAppIDs: members) }
+                onSave: { group, members in
+                    if !router.canModifyExistingRules() {
+                        let currentApps = router.currentConfig().apps
+                        let includesGrouped = members.contains { id in
+                            currentApps.first(where: { $0.id == id })?.groupID != nil
+                        }
+                        if includesGrouped {
+                            return false
+                        }
+                    }
+                    return router.saveGroup(group, memberAppIDs: members)
+                }
             )
         case let .editGroup(group):
             GroupEditorView(
@@ -734,8 +746,22 @@ public struct RulesView: View {
     }
 }
 
+private extension View {
+    @ViewBuilder
+    func conditionalContextMenu<MenuItems: View>(
+        enabled: Bool,
+        @ViewBuilder menuItems: () -> MenuItems
+    ) -> some View {
+        if enabled {
+            self.contextMenu(menuItems: menuItems)
+        } else {
+            self
+        }
+    }
+}
+
 private struct GlobalDefaultsEditorSheet: View {
-    private let onSave: (GlobalRuleDefaults) -> Void
+    private let onSave: (GlobalRuleDefaults) -> Bool
 
     @Environment(\.dismiss) private var dismiss
 
@@ -750,8 +776,9 @@ private struct GlobalDefaultsEditorSheet: View {
     @State private var overtimeAlertEnabled: Bool
     @State private var overtimeAlertMinutes: Int
     @State private var autoRegisterUnknownApps: Bool
+    @State private var showLockedRejectionAlert: Bool = false
 
-    init(defaults: GlobalRuleDefaults, onSave: @escaping (GlobalRuleDefaults) -> Void) {
+    init(defaults: GlobalRuleDefaults, onSave: @escaping (GlobalRuleDefaults) -> Bool) {
         self.onSave = onSave
         let norm = defaults.normalized()
         let isEmergency: Bool
@@ -843,11 +870,19 @@ private struct GlobalDefaultsEditorSheet: View {
                             overtimeAlertMinutes: overtimeAlertMinutes,
                             autoRegisterUnknownApps: autoRegisterUnknownApps
                         ).normalized()
-                        onSave(saved)
-                        dismiss()
+                        if onSave(saved) {
+                            dismiss()
+                        } else {
+                            showLockedRejectionAlert = true
+                        }
                     }
                     .foregroundStyle(ThresholdTheme.accentSage)
                 }
+            }
+            .alert("Configuración bloqueada", isPresented: $showLockedRejectionAlert) {
+                Button("Entendido", role: .cancel) {}
+            } message: {
+                Text("El bloqueo se activó antes de guardar tus cambios.")
             }
             .onChange(of: baseHoldSeconds) { _, newValue in
                 if maxHoldSeconds < newValue {

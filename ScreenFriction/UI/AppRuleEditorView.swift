@@ -4,8 +4,9 @@ public struct AppRuleEditorView: View {
     private let existingRule: AppRule?
     private let existingPassKeys: Set<String>
     private let groups: [AppGroup]
-    private let onSave: (AppRule) -> Void
-    private let onDelete: ((UUID) -> Void)?
+    private let isSettingsLocked: Bool
+    private let onSave: (AppRule) -> Bool
+    private let onDelete: ((UUID) -> Bool)?
 
     @Environment(\.dismiss) private var dismiss
 
@@ -25,18 +26,21 @@ public struct AppRuleEditorView: View {
     @State private var launchURLString: String
     @State private var presetSelectedName: String?
     @State private var presetFilledURL: String?
+    @State private var showLockedRejectionAlert: Bool = false
 
     public init(
         existingRule: AppRule?,
         defaults: GlobalRuleDefaults,
         existingPassKeys: Set<String>,
         groups: [AppGroup],
-        onSave: @escaping (AppRule) -> Void,
-        onDelete: ((UUID) -> Void)? = nil
+        isSettingsLocked: Bool = false,
+        onSave: @escaping (AppRule) -> Bool,
+        onDelete: ((UUID) -> Bool)? = nil
     ) {
         self.existingRule = existingRule
         self.existingPassKeys = existingPassKeys
         self.groups = groups
+        self.isSettingsLocked = isSettingsLocked
         self.onSave = onSave
         self.onDelete = onDelete
 
@@ -143,6 +147,14 @@ public struct AppRuleEditorView: View {
 
                         Toggle("Protección activa", isOn: $isEnabled)
                             .tint(ThresholdTheme.accentSage)
+                            .disabled(existingRule == nil && isSettingsLocked)
+                            .opacity(existingRule == nil && isSettingsLocked ? 0.55 : 1.0)
+
+                        if existingRule == nil && isSettingsLocked {
+                            Text("Con el bloqueo activo, las apps nuevas se crean con protección activa.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(ThresholdTheme.inkSecondary)
+                        }
 
                         if !groups.isEmpty {
                             Picker("Grupo compartido", selection: $groupID) {
@@ -208,8 +220,11 @@ public struct AppRuleEditorView: View {
                     if let existingRule, let onDelete {
                         Section {
                             Button(role: .destructive) {
-                                onDelete(existingRule.id)
-                                dismiss()
+                                if onDelete(existingRule.id) {
+                                    dismiss()
+                                } else {
+                                    showLockedRejectionAlert = true
+                                }
                             } label: {
                                 Text("Eliminar regla")
                                     .frame(maxWidth: .infinity, alignment: .center)
@@ -247,12 +262,20 @@ public struct AppRuleEditorView: View {
                             overtimeAlertMinutes: overtimeAlertMinutes,
                             launchURLString: launchURLString
                         ).normalized()
-                        onSave(saved)
-                        dismiss()
+                        if onSave(saved) {
+                            dismiss()
+                        } else {
+                            showLockedRejectionAlert = true
+                        }
                     }
                     .disabled(!canSave)
                     .foregroundStyle(canSave ? ThresholdTheme.accentSage : ThresholdTheme.inkMuted)
                 }
+            }
+            .alert("Configuración bloqueada", isPresented: $showLockedRejectionAlert) {
+                Button("Entendido", role: .cancel) {}
+            } message: {
+                Text("El bloqueo se activó antes de guardar tus cambios.")
             }
             .onChange(of: baseHoldSeconds) { _, newValue in
                 if maxHoldSeconds < newValue {

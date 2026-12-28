@@ -156,5 +156,102 @@ final class SettingsLockEngineTests: XCTestCase {
             SettingsLockEngine.state(for: lock, at: mon, calendar: cal),
             .unlocked(reason: .cooldownWindow(until: until))
         )
+
+        // Scheduled window takes precedence over cooldownReady & cooldownWindow
+        lock.pendingUnlockAt = sunNoonish.addingTimeInterval(-60)
+        XCTAssertEqual(
+            SettingsLockEngine.state(for: lock, at: sunNoonish, calendar: cal),
+            .unlocked(reason: .scheduledWindow(endsAt: Self.utcDate(year: 2026, month: 12, day: 27, hour: 12, minute: 0)))
+        )
+
+        // Pending cooldown in .windowOrCooldown still populates nextScheduledWindow
+        lock.unlockedUntil = nil
+        lock.pendingUnlockAt = mon.addingTimeInterval(3600)
+        XCTAssertEqual(
+            SettingsLockEngine.state(for: lock, at: mon, calendar: cal),
+            .locked(
+                nextScheduledWindow: Self.utcDate(year: 2027, month: 1, day: 3, hour: 10, minute: 0),
+                pendingUnlockAt: mon.addingTimeInterval(3600)
+            )
+        )
+    }
+
+    func testNormalizedClampsBoundsAndClearsUnsupportedTimestamps() {
+        let now = Self.utcDate(year: 2026, month: 12, day: 28, hour: 12, minute: 0)
+        let raw = SettingsLockConfig(
+            isEnabled: true,
+            mode: .scheduledWindow,
+            weekdays: [],
+            startMinuteOfDay: -50,
+            endMinuteOfDay: 5000,
+            cooldownDelayMinutes: 1,
+            unlockWindowMinutes: 999,
+            pendingUnlockAt: now.addingTimeInterval(600),
+            unlockedUntil: now.addingTimeInterval(1200)
+        ).normalized()
+
+        XCTAssertEqual(raw.weekdays, [1])
+        XCTAssertEqual(raw.startMinuteOfDay, 0)
+        XCTAssertEqual(raw.endMinuteOfDay, 1439)
+        XCTAssertEqual(raw.cooldownDelayMinutes, SettingsLockConfig.minCooldownMinutes)
+        XCTAssertEqual(raw.unlockWindowMinutes, SettingsLockConfig.maxUnlockWindowMinutes)
+        XCTAssertNil(raw.pendingUnlockAt)
+        XCTAssertNil(raw.unlockedUntil)
+
+        let disabled = SettingsLockConfig(
+            isEnabled: false,
+            mode: .cooldown,
+            cooldownDelayMinutes: 99999,
+            unlockWindowMinutes: 0,
+            pendingUnlockAt: now,
+            unlockedUntil: now
+        ).normalized()
+        XCTAssertEqual(disabled.cooldownDelayMinutes, SettingsLockConfig.maxCooldownMinutes)
+        XCTAssertEqual(disabled.unlockWindowMinutes, SettingsLockConfig.minUnlockWindowMinutes)
+        XCTAssertNil(disabled.pendingUnlockAt)
+        XCTAssertNil(disabled.unlockedUntil)
+    }
+
+    func testDSTTransitionsPreserveWallClockWindowBoundaries() throws {
+        var nyCal = Calendar(identifier: .gregorian)
+        nyCal.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+
+        let lock = SettingsLockConfig(
+            isEnabled: true,
+            mode: .scheduledWindow,
+            weekdays: [1], // Sunday
+            startMinuteOfDay: 10 * 60,
+            endMinuteOfDay: 12 * 60
+        )
+
+        // Spring-forward Sunday: 2026-03-08 (clocks jump 02:00 -> 03:00)
+        let springBefore = try XCTUnwrap(nyCal.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 9, minute: 30)))
+        let springStartExpected = try XCTUnwrap(nyCal.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 10, minute: 0)))
+        let springInside = try XCTUnwrap(nyCal.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 10, minute: 30)))
+        let springEndExpected = try XCTUnwrap(nyCal.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 12, minute: 0)))
+
+        XCTAssertEqual(
+            SettingsLockEngine.nextScheduledWindowStart(lock, from: springBefore, calendar: nyCal),
+            springStartExpected
+        )
+        XCTAssertEqual(
+            SettingsLockEngine.currentScheduledWindowEnd(lock, at: springInside, calendar: nyCal),
+            springEndExpected
+        )
+
+        // Fall-back Sunday: 2026-11-01 (clocks repeat 01:00 -> 02:00)
+        let fallBefore = try XCTUnwrap(nyCal.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 9, minute: 30)))
+        let fallStartExpected = try XCTUnwrap(nyCal.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 10, minute: 0)))
+        let fallInside = try XCTUnwrap(nyCal.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 11, minute: 30)))
+        let fallEndExpected = try XCTUnwrap(nyCal.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 12, minute: 0)))
+
+        XCTAssertEqual(
+            SettingsLockEngine.nextScheduledWindowStart(lock, from: fallBefore, calendar: nyCal),
+            fallStartExpected
+        )
+        XCTAssertEqual(
+            SettingsLockEngine.currentScheduledWindowEnd(lock, at: fallInside, calendar: nyCal),
+            fallEndExpected
+        )
     }
 }

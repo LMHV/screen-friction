@@ -106,7 +106,7 @@ public enum SettingsLockEngine: Sendable {
 
         let startOfToday = calendar.startOfDay(for: now)
         if lock.startMinuteOfDay < lock.endMinuteOfDay {
-            return calendar.date(byAdding: .minute, value: lock.endMinuteOfDay, to: startOfToday)
+            return wallClockDate(on: startOfToday, minuteOfDay: lock.endMinuteOfDay, calendar: calendar)
         }
 
         // Overnight
@@ -115,9 +115,9 @@ public enum SettingsLockEngine: Sendable {
             guard let startOfTomorrow = calendar.date(byAdding: .day, value: 1, to: startOfToday) else {
                 return nil
             }
-            return calendar.date(byAdding: .minute, value: lock.endMinuteOfDay, to: startOfTomorrow)
+            return wallClockDate(on: startOfTomorrow, minuteOfDay: lock.endMinuteOfDay, calendar: calendar)
         }
-        return calendar.date(byAdding: .minute, value: lock.endMinuteOfDay, to: startOfToday)
+        return wallClockDate(on: startOfToday, minuteOfDay: lock.endMinuteOfDay, calendar: calendar)
     }
 
     public static func nextScheduledWindowStart(
@@ -140,7 +140,7 @@ public enum SettingsLockEngine: Sendable {
             if lock.startMinuteOfDay == lock.endMinuteOfDay {
                 candidate = dayStart
             } else {
-                candidate = calendar.date(byAdding: .minute, value: lock.startMinuteOfDay, to: dayStart)
+                candidate = wallClockDate(on: dayStart, minuteOfDay: lock.startMinuteOfDay, calendar: calendar)
             }
 
             if let candidate, candidate > now {
@@ -148,5 +148,17 @@ public enum SettingsLockEngine: Sendable {
             }
         }
         return nil
+    }
+
+    private static func wallClockDate(
+        on dayStart: Date,
+        minuteOfDay: Int,
+        calendar: Calendar
+    ) -> Date? {
+        var components = calendar.dateComponents([.year, .month, .day], from: dayStart)
+        components.hour = minuteOfDay / 60
+        components.minute = minuteOfDay % 60
+        components.second = 0
+        return calendar.date(from: components)
     }
 }

@@ -332,7 +332,7 @@ final class FrictionRouterTests: XCTestCase {
     }
 
     @MainActor
-    func testRuleCStrictLockAllowsNewAdditionsAndRevokePassWhileBlockingExistingModifications() {
+    func testRuleCStrictLockAllowsNewAdditionsAndRevokePassWhileBlockingExistingModifications() async {
         // Mon Dec 28, 2026 12:00 UTC (weekday 2)
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(secondsFromGMT: 0)!
@@ -370,30 +370,35 @@ final class FrictionRouterTests: XCTestCase {
         h.router.saveSettingsLock(lock)
         XCTAssertFalse(h.router.canModifyExistingRules())
 
-        // 1. Adding brand-new app ("Instagram") is ALLOWED
+        // 1. Adding brand-new enabled app ("Instagram") is ALLOWED
         let instagram = AppRule.fromDefaults(appName: "Instagram", defaults: h.configStore.load().defaults)
-        h.router.saveApp(instagram)
+        XCTAssertTrue(h.router.saveApp(instagram))
         XCTAssertTrue(h.configStore.load().apps.contains(where: { $0.passKey == "instagram" }))
 
-        // 2. Editing or toggling existing app ("Binance") by ID or duplicate passKey is REJECTED
+        // 1b. Adding brand-new DISABLED app while locked is REJECTED (prevents bypassing .allApps schedules)
+        let disabledReddit = AppRule(displayName: "Reddit", isEnabled: false)
+        XCTAssertFalse(h.router.saveApp(disabledReddit))
+        XCTAssertFalse(h.configStore.load().apps.contains(where: { $0.passKey == "reddit" }))
+
+        // 2. Editing or toggling existing app ("Binance") by ID, duplicate passKey, or diacritic/case variant is REJECTED
         var editedBinance = h.configStore.load().apps.first(where: { $0.passKey == "binance" })!
         editedBinance.isEnabled = false
         editedBinance.baseHoldSeconds = 1
-        h.router.saveApp(editedBinance)
-        let spoofedBinance = AppRule(displayName: "Binance", isEnabled: false, baseHoldSeconds: 1)
-        h.router.saveApp(spoofedBinance)
+        XCTAssertFalse(h.router.saveApp(editedBinance))
+        let spoofedBinance = AppRule(displayName: "Bínance", passKey: "fake-key", isEnabled: true, baseHoldSeconds: 1)
+        XCTAssertFalse(h.router.saveApp(spoofedBinance))
 
         let reloadedBinance = h.configStore.load().apps.first(where: { $0.passKey == "binance" })!
         XCTAssertTrue(reloadedBinance.isEnabled)
         XCTAssertEqual(reloadedBinance.baseHoldSeconds, 10)
 
         // 3. Deleting existing app is REJECTED
-        h.router.deleteApp(id: reloadedBinance.id)
+        XCTAssertFalse(h.router.deleteApp(id: reloadedBinance.id))
         XCTAssertTrue(h.configStore.load().apps.contains(where: { $0.id == reloadedBinance.id }))
 
         // 4. Adding a brand-new group is ALLOWED, but strips apps already assigned to another group (Binance!)
         let newGroup = AppGroup(name: "Redes", dailyEntryLimit: 50)
-        h.router.saveGroup(newGroup, memberAppIDs: [instagram.id, reloadedBinance.id])
+        XCTAssertTrue(h.router.saveGroup(newGroup, memberAppIDs: [instagram.id, reloadedBinance.id]))
         let afterGroup = h.configStore.load()
         XCTAssertTrue(afterGroup.groups.contains(where: { $0.id == newGroup.id }))
         XCTAssertEqual(afterGroup.apps.first(where: { $0.id == instagram.id })?.groupID, newGroup.id)
@@ -402,19 +407,19 @@ final class FrictionRouterTests: XCTestCase {
         // 5. Editing or deleting existing group is REJECTED
         var editedGroup = existingGroup
         editedGroup.dailyEntryLimit = 99
-        h.router.saveGroup(editedGroup, memberAppIDs: [])
-        h.router.deleteGroup(id: existingGroup.id)
+        XCTAssertFalse(h.router.saveGroup(editedGroup, memberAppIDs: []))
+        XCTAssertFalse(h.router.deleteGroup(id: existingGroup.id))
         let afterGroupAttempts = h.configStore.load()
         XCTAssertEqual(afterGroupAttempts.groups.first(where: { $0.id == existingGroup.id })?.dailyEntryLimit, 2)
         XCTAssertEqual(afterGroupAttempts.apps.first(where: { $0.id == reloadedBinance.id })?.groupID, existingGroup.id)
 
         // 6. Adding a brand-new schedule is ALLOWED; editing/deleting existing schedule is REJECTED
         let newSchedule = ProtectedSchedule(name: "Noche", weekdays: [1, 2, 3, 4, 5, 6, 7], startMinuteOfDay: 22 * 60, endMinuteOfDay: 7 * 60)
-        h.router.saveSchedule(newSchedule)
+        XCTAssertTrue(h.router.saveSchedule(newSchedule))
         var editedSchedule = existingSchedule
         editedSchedule.isEnabled = false
-        h.router.saveSchedule(editedSchedule)
-        h.router.deleteSchedule(id: existingSchedule.id)
+        XCTAssertFalse(h.router.saveSchedule(editedSchedule))
+        XCTAssertFalse(h.router.deleteSchedule(id: existingSchedule.id))
         let afterSchedule = h.configStore.load()
         XCTAssertEqual(afterSchedule.schedules.count, 2)
         XCTAssertTrue(afterSchedule.schedules.first(where: { $0.id == existingSchedule.id })?.isEnabled == true)
@@ -422,8 +427,8 @@ final class FrictionRouterTests: XCTestCase {
         // 7. Modifying global defaults or disabling the lock is REJECTED
         var relaxedDefaults = afterSchedule.defaults
         relaxedDefaults.baseHoldSeconds = 1
-        h.router.saveDefaults(relaxedDefaults)
-        h.router.saveSettingsLock(SettingsLockConfig(isEnabled: false))
+        XCTAssertFalse(h.router.saveDefaults(relaxedDefaults))
+        XCTAssertFalse(h.router.saveSettingsLock(SettingsLockConfig(isEnabled: false)))
         let afterLockAttempts = h.configStore.load()
         XCTAssertEqual(afterLockAttempts.defaults.baseHoldSeconds, 10)
         XCTAssertTrue(afterLockAttempts.settingsLock.isEnabled)
@@ -431,6 +436,10 @@ final class FrictionRouterTests: XCTestCase {
         // 8. Revoking active pass in Hoy is still ALLOWED
         h.router.revokePass(key: "binance")
         XCTAssertFalse(h.passStore.hasActivePass(for: "Binance", at: mondayNoon))
+
+        // 9. requestSettingsUnlock no-ops when mode is .scheduledWindow (does not support cooldown)
+        await h.router.requestSettingsUnlock()
+        XCTAssertTrue(h.alerts.settingsUnlockReadyDelays.isEmpty)
     }
 
     @MainActor
@@ -447,7 +456,8 @@ final class FrictionRouterTests: XCTestCase {
         h.router.saveSettingsLock(lock)
         XCTAssertFalse(h.router.canModifyExistingRules())
 
-        // Request unlock -> sets pendingUnlockAt + schedules ready alert
+        // Request unlock -> sets pendingUnlockAt + schedules ready alert; duplicate request is a no-op
+        await h.router.requestSettingsUnlock()
         await h.router.requestSettingsUnlock()
         XCTAssertEqual(h.alerts.settingsUnlockReadyDelays, [3600])
         if case let .locked(_, pendingAt) = h.router.settingsLockState() {
@@ -469,7 +479,7 @@ final class FrictionRouterTests: XCTestCase {
 
         var binance = h.configStore.load().apps[0]
         binance.baseHoldSeconds = 25
-        h.router.saveApp(binance)
+        XCTAssertFalse(h.router.saveApp(binance))
         XCTAssertEqual(h.configStore.load().apps[0].baseHoldSeconds, 10)
 
         // Explicit activation -> .unlocked(.cooldownWindow) -> edits & lock changes now succeed!
@@ -481,7 +491,7 @@ final class FrictionRouterTests: XCTestCase {
             XCTFail("Expected .unlocked(.cooldownWindow)")
         }
 
-        h.router.saveApp(binance)
+        XCTAssertTrue(h.router.saveApp(binance))
         XCTAssertEqual(h.configStore.load().apps[0].baseHoldSeconds, 25)
 
         // Early manual re-lock via lockSettingsNow()
@@ -490,5 +500,26 @@ final class FrictionRouterTests: XCTestCase {
         XCTAssertFalse(h.router.canModifyExistingRules())
         XCTAssertEqual(h.alerts.settingsUnlockReadyCancelCount, cancelsBefore + 1)
         XCTAssertEqual(h.router.settingsLockState(), .locked(nextScheduledWindow: nil, pendingUnlockAt: nil))
+
+        // Re-unlock, verify strict expiry at exact unlockedUntil boundary via FrictionRouter
+        await h.router.requestSettingsUnlock()
+        h.clock.advance(by: 3600)
+        h.router.activateCooldownUnlock()
+        XCTAssertTrue(h.router.canModifyExistingRules())
+        h.clock.advance(by: 15 * 60)
+        XCTAssertFalse(h.router.canModifyExistingRules())
+        binance.baseHoldSeconds = 30
+        XCTAssertFalse(h.router.saveApp(binance))
+
+        // Re-unlock again and verify saveSettingsLock succeeds during .unlocked(.cooldownWindow)
+        await h.router.requestSettingsUnlock()
+        h.clock.advance(by: 3600)
+        h.router.activateCooldownUnlock()
+        var updatedLock = lock
+        updatedLock.cooldownDelayMinutes = 120
+        XCTAssertTrue(h.router.saveSettingsLock(updatedLock))
+        XCTAssertEqual(h.configStore.load().settingsLock.cooldownDelayMinutes, 120)
+        // Saving a reconfigured enabled cooldown lock clears unlockedUntil and locks immediately
+        XCTAssertFalse(h.router.canModifyExistingRules())
     }
 }

@@ -63,7 +63,7 @@ enum SettingsLockFormatting {
 }
 
 public struct SettingsLockEditorView: View {
-    private let onSave: (SettingsLockConfig) -> Void
+    private let onSave: (SettingsLockConfig) -> Bool
 
     @Environment(\.dismiss) private var dismiss
 
@@ -75,6 +75,7 @@ public struct SettingsLockEditorView: View {
     @State private var cooldownDelayMinutes: Int
     @State private var unlockWindowMinutes: Int
     @State private var showImmediateLockAlert: Bool = false
+    @State private var showLockedRejectionAlert: Bool = false
 
     private static let weekdayButtons: [(id: Int, label: String)] = [
         (2, "L"), (3, "M"), (4, "X"), (5, "J"), (6, "V"), (7, "S"), (1, "D"),
@@ -89,7 +90,7 @@ public struct SettingsLockEditorView: View {
 
     public init(
         initialLock: SettingsLockConfig,
-        onSave: @escaping (SettingsLockConfig) -> Void
+        onSave: @escaping (SettingsLockConfig) -> Bool
     ) {
         self.onSave = onSave
         let norm = initialLock.normalized()
@@ -144,10 +145,11 @@ public struct SettingsLockEditorView: View {
         if lock.supportsScheduledWindow {
             let days = ThresholdFormatting.weekdaySummary(lock.weekdays)
             if lock.startMinuteOfDay == lock.endMinuteOfDay {
-                parts.append("Ventana: \(days) (todo el día)")
+                parts.append("Ventana: \(days) (24 h)")
             } else {
                 let span = "\(ThresholdFormatting.minuteOfDay(lock.startMinuteOfDay)) – \(ThresholdFormatting.minuteOfDay(lock.endMinuteOfDay))"
-                parts.append("Ventana: \(days) · \(span)")
+                let overnightSuffix = lock.isOvernight ? " (cruza medianoche)" : ""
+                parts.append("Ventana: \(days) · \(span)\(overnightSuffix)")
             }
         }
         if lock.supportsCooldown {
@@ -252,9 +254,10 @@ public struct SettingsLockEditorView: View {
                         let previewState = SettingsLockEngine.state(for: lock, at: Date())
                         if lock.isEnabled, !previewState.isModificationAllowed {
                             showImmediateLockAlert = true
-                        } else {
-                            onSave(lock)
+                        } else if onSave(lock) {
                             dismiss()
+                        } else {
+                            showLockedRejectionAlert = true
                         }
                     }
                     .foregroundStyle(ThresholdTheme.accentSage)
@@ -263,11 +266,19 @@ public struct SettingsLockEditorView: View {
             .alert("¿Activar bloqueo ahora?", isPresented: $showImmediateLockAlert) {
                 Button("Cancelar", role: .cancel) {}
                 Button("Activar bloqueo") {
-                    onSave(candidateLock)
-                    dismiss()
+                    if onSave(candidateLock) {
+                        dismiss()
+                    } else {
+                        showLockedRejectionAlert = true
+                    }
                 }
             } message: {
                 Text(immediateLockAlertMessage)
+            }
+            .alert("Configuración bloqueada", isPresented: $showLockedRejectionAlert) {
+                Button("Entendido", role: .cancel) {}
+            } message: {
+                Text("El bloqueo se activó antes de guardar tus cambios.")
             }
         }
         .preferredColorScheme(.dark)

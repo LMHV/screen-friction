@@ -4,8 +4,8 @@ public struct GroupEditorView: View {
     private let existingGroup: AppGroup?
     private let availableApps: [AppRule]
     private let isSettingsLocked: Bool
-    private let onSave: (AppGroup, Set<UUID>) -> Void
-    private let onDelete: ((UUID) -> Void)?
+    private let onSave: (AppGroup, Set<UUID>) -> Bool
+    private let onDelete: ((UUID) -> Bool)?
 
     @Environment(\.dismiss) private var dismiss
 
@@ -16,13 +16,14 @@ public struct GroupEditorView: View {
     @State private var emergencyHoldSeconds: Int
     @State private var shareProgressiveFriction: Bool
     @State private var selectedAppIDs: Set<UUID>
+    @State private var lockedRejectionMessage: String?
 
     public init(
         existingGroup: AppGroup?,
         availableApps: [AppRule],
         isSettingsLocked: Bool = false,
-        onSave: @escaping (AppGroup, Set<UUID>) -> Void,
-        onDelete: ((UUID) -> Void)? = nil
+        onSave: @escaping (AppGroup, Set<UUID>) -> Bool,
+        onDelete: ((UUID) -> Bool)? = nil
     ) {
         self.existingGroup = existingGroup
         self.availableApps = availableApps
@@ -143,8 +144,11 @@ public struct GroupEditorView: View {
                     if let existingGroup, let onDelete {
                         Section {
                             Button(role: .destructive) {
-                                onDelete(existingGroup.id)
-                                dismiss()
+                                if onDelete(existingGroup.id) {
+                                    dismiss()
+                                } else {
+                                    lockedRejectionMessage = "El bloqueo se activó antes de eliminar este grupo."
+                                }
                             } label: {
                                 Text("Eliminar grupo")
                                     .frame(maxWidth: .infinity, alignment: .center)
@@ -175,12 +179,28 @@ public struct GroupEditorView: View {
                             capBehavior: cap,
                             shareProgressiveFriction: shareProgressiveFriction
                         ).normalized()
-                        onSave(saved, selectedAppIDs)
-                        dismiss()
+                        if onSave(saved, selectedAppIDs) {
+                            dismiss()
+                        } else {
+                            lockedRejectionMessage = existingGroup == nil
+                                ? "El bloqueo se activó. Quitá las apps que ya pertenecen a otro grupo para crear este grupo."
+                                : "El bloqueo se activó antes de guardar tus cambios."
+                        }
                     }
                     .disabled(!canSave)
                     .foregroundStyle(canSave ? ThresholdTheme.accentSage : ThresholdTheme.inkMuted)
                 }
+            }
+            .alert(
+                "Configuración bloqueada",
+                isPresented: Binding(
+                    get: { lockedRejectionMessage != nil },
+                    set: { if !$0 { lockedRejectionMessage = nil } }
+                )
+            ) {
+                Button("Entendido", role: .cancel) {}
+            } message: {
+                Text(lockedRejectionMessage ?? "")
             }
         }
         .preferredColorScheme(.dark)
