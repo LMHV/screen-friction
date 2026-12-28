@@ -142,4 +142,27 @@ final class FrictionIntentsTests: XCTestCase {
 
         XCTAssertTrue(PassStore.shared.hasActivePass(for: testAppName))
     }
+
+    @MainActor
+    func testNilOrEmptyAppNameDoesNotAutoRegisterOrPresentPause() async throws {
+        let countBefore = ConfigStore.shared.load().apps.count
+        FrictionRouter.shared.handleSceneBackground()
+
+        let checkIntent = CheckFrictionIntent()
+        checkIntent.appName = nil
+        _ = try await checkIntent.perform()
+        XCTAssertNil(FrictionRouter.shared.activeSession)
+
+        let hasPassIntent = HasActivePassIntent()
+        hasPassIntent.appName = "   "
+        let passResult = try await hasPassIntent.perform()
+        XCTAssertEqual(passResult.value, true)
+
+        let openIntent = OpenFrictionScreenIntent()
+        openIntent.appName = "---"
+        _ = try await openIntent.perform()
+        XCTAssertNil(FrictionRouter.shared.activeSession)
+
+        XCTAssertEqual(ConfigStore.shared.load().apps.count, countBefore)
+    }
 }

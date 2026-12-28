@@ -129,6 +129,10 @@ public struct RulesView: View {
                             .multilineTextAlignment(.leading)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(ThresholdTheme.inkMuted)
                 }
                 .buttonStyle(.plain)
 
@@ -142,6 +146,18 @@ public struct RulesView: View {
                 ))
                 .labelsHidden()
                 .tint(ThresholdTheme.accentSage)
+            }
+        }
+        .contextMenu {
+            Button {
+                activeSheet = .editApp(app)
+            } label: {
+                Label("Editar", systemImage: "pencil")
+            }
+            Button(role: .destructive) {
+                router.deleteApp(id: app.id)
+            } label: {
+                Label("Eliminar regla", systemImage: "trash")
             }
         }
     }
@@ -214,6 +230,18 @@ public struct RulesView: View {
                             }
                             .buttonStyle(.plain)
                         }
+                        .contextMenu {
+                            Button {
+                                activeSheet = .editGroup(group)
+                            } label: {
+                                Label("Editar", systemImage: "pencil")
+                            }
+                            Button(role: .destructive) {
+                                router.deleteGroup(id: group.id)
+                            } label: {
+                                Label("Eliminar grupo", systemImage: "trash")
+                            }
+                        }
                     }
                 }
             }
@@ -261,6 +289,10 @@ public struct RulesView: View {
                                             .foregroundStyle(ThresholdTheme.inkSecondary)
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
+
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(ThresholdTheme.inkMuted)
                                 }
                                 .buttonStyle(.plain)
 
@@ -274,6 +306,18 @@ public struct RulesView: View {
                                 ))
                                 .labelsHidden()
                                 .tint(ThresholdTheme.accentSage)
+                            }
+                        }
+                        .contextMenu {
+                            Button {
+                                activeSheet = .editSchedule(schedule)
+                            } label: {
+                                Label("Editar", systemImage: "pencil")
+                            }
+                            Button(role: .destructive) {
+                                router.deleteSchedule(id: schedule.id)
+                            } label: {
+                                Label("Eliminar horario", systemImage: "trash")
                             }
                         }
                     }

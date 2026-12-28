@@ -1,6 +1,15 @@
 import AppIntents
 import Foundation
 
+private func resolvedIntentAppName(_ raw: String?) -> String? {
+    guard let raw else { return nil }
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed.unicodeScalars.contains(where: { CharacterSet.alphanumerics.contains($0) }) else {
+        return nil
+    }
+    return trimmed
+}
+
 public struct CheckFrictionIntent: AppIntent {
     public nonisolated static let title: LocalizedStringResource = "Check Friction"
     public nonisolated static let description = IntentDescription(
@@ -8,8 +17,11 @@ public struct CheckFrictionIntent: AppIntent {
     )
     public nonisolated static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
 
-    @Parameter(title: "App Name", default: "Binance")
-    public var appName: String
+    @Parameter(
+        title: "App Name",
+        inputConnectionBehavior: .connectToPreviousIntentResult
+    )
+    public var appName: String?
 
     public nonisolated static var parameterSummary: some ParameterSummary {
         Summary("Check friction for \(\.$appName)")
@@ -19,10 +31,14 @@ public struct CheckFrictionIntent: AppIntent {
 
     @MainActor
     public func perform() async throws -> some IntentResult {
-        let decision = FrictionRouter.shared.evaluateAndResolve(appName: appName, autoRegister: true)
+        guard let targetApp = resolvedIntentAppName(appName) else {
+            return .result()
+        }
+
+        let decision = FrictionRouter.shared.evaluateAndResolve(appName: targetApp, autoRegister: true)
 
         if case .allowSilently = decision {
-            await FrictionRouter.shared.handleSilentAppOpen(appName: appName)
+            await FrictionRouter.shared.handleSilentAppOpen(appName: targetApp)
             return .result()
         }
 
@@ -48,8 +64,11 @@ public struct HasActivePassIntent: AppIntent {
     )
     public nonisolated static let supportedModes: IntentModes = .background
 
-    @Parameter(title: "App Name", default: "Binance")
-    public var appName: String
+    @Parameter(
+        title: "App Name",
+        inputConnectionBehavior: .connectToPreviousIntentResult
+    )
+    public var appName: String?
 
     public nonisolated static var parameterSummary: some ParameterSummary {
         Summary("Has active pass for \(\.$appName)")
@@ -59,9 +78,13 @@ public struct HasActivePassIntent: AppIntent {
 
     @MainActor
     public func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
-        let decision = FrictionRouter.shared.evaluateAndResolve(appName: appName, autoRegister: true)
+        guard let targetApp = resolvedIntentAppName(appName) else {
+            return .result(value: true)
+        }
+
+        let decision = FrictionRouter.shared.evaluateAndResolve(appName: targetApp, autoRegister: true)
         if case .allowSilently = decision {
-            await FrictionRouter.shared.handleSilentAppOpen(appName: appName)
+            await FrictionRouter.shared.handleSilentAppOpen(appName: targetApp)
             return .result(value: true)
         }
         return .result(value: false)
@@ -75,8 +98,11 @@ public struct OpenFrictionScreenIntent: AppIntent {
     )
     public nonisolated static let supportedModes: IntentModes = .foreground(.immediate)
 
-    @Parameter(title: "App Name", default: "Binance")
-    public var appName: String
+    @Parameter(
+        title: "App Name",
+        inputConnectionBehavior: .connectToPreviousIntentResult
+    )
+    public var appName: String?
 
     public nonisolated static var parameterSummary: some ParameterSummary {
         Summary("Open friction screen for \(\.$appName)")
@@ -86,7 +112,11 @@ public struct OpenFrictionScreenIntent: AppIntent {
 
     @MainActor
     public func perform() async throws -> some IntentResult {
-        let decision = FrictionRouter.shared.evaluateAndResolve(appName: appName, autoRegister: true)
+        guard let targetApp = resolvedIntentAppName(appName) else {
+            return .result()
+        }
+
+        let decision = FrictionRouter.shared.evaluateAndResolve(appName: targetApp, autoRegister: true)
         _ = FrictionRouter.shared.present(decision: decision, isPreview: false)
         return .result()
     }
@@ -99,8 +129,11 @@ public struct EndAppSessionIntent: AppIntent {
     )
     public nonisolated static let supportedModes: IntentModes = .background
 
-    @Parameter(title: "App Name", default: "Binance")
-    public var appName: String
+    @Parameter(
+        title: "App Name",
+        inputConnectionBehavior: .connectToPreviousIntentResult
+    )
+    public var appName: String?
 
     public nonisolated static var parameterSummary: some ParameterSummary {
         Summary("End session for \(\.$appName)")
@@ -110,7 +143,11 @@ public struct EndAppSessionIntent: AppIntent {
 
     @MainActor
     public func perform() async throws -> some IntentResult {
-        FrictionRouter.shared.handleAppClosed(appName: appName)
+        guard let targetApp = resolvedIntentAppName(appName) else {
+            return .result()
+        }
+
+        FrictionRouter.shared.handleAppClosed(appName: targetApp)
         return .result()
     }
 }
