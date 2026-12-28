@@ -102,14 +102,12 @@ public final class UsageLogStore: @unchecked Sendable {
         let referenceDate = now ?? clock()
         return withLock {
             var state = loadLocked()
-            guard var session = state.activeSessions[key] else {
+            guard var session = state.activeSessions[key], session.segmentStartedAt == nil else {
                 return nil
             }
-            if session.segmentStartedAt == nil {
-                session.segmentStartedAt = referenceDate
-                state.activeSessions[key] = session
-                saveLocked(state)
-            }
+            session.segmentStartedAt = referenceDate
+            state.activeSessions[key] = session
+            saveLocked(state)
             return session
         }
     }

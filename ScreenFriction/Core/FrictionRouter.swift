@@ -1,28 +1,77 @@
 import Foundation
 import Observation
 
+public enum PauseSessionMode: Equatable, Sendable {
+    case normal
+    case emergency(capLabel: String)
+    case hardBlocked(BlockedContext)
+}
+
 public struct PauseSession: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let appName: String
+    public let passKey: String
+    public let groupID: UUID?
     public let holdSeconds: Int
     public let passMinutes: Int
+    public let entriesUsedToday: Int
+    public let dailyEntryLimit: Int?
+    public let groupName: String?
+    public let groupEntriesUsedToday: Int?
+    public let groupDailyLimit: Int?
+    public let overtimeAlertMinutes: Int?
+    public let launchURLString: String?
+    public let activeScheduleName: String?
+    public let mode: PauseSessionMode
     public let isPreview: Bool
     public let startedAt: Date
 
     public init(
         id: UUID = UUID(),
         appName: String,
+        passKey: String,
+        groupID: UUID? = nil,
         holdSeconds: Int,
         passMinutes: Int,
-        isPreview: Bool,
+        entriesUsedToday: Int = 0,
+        dailyEntryLimit: Int? = nil,
+        groupName: String? = nil,
+        groupEntriesUsedToday: Int? = nil,
+        groupDailyLimit: Int? = nil,
+        overtimeAlertMinutes: Int? = nil,
+        launchURLString: String? = nil,
+        activeScheduleName: String? = nil,
+        mode: PauseSessionMode = .normal,
+        isPreview: Bool = false,
         startedAt: Date
     ) {
         self.id = id
         self.appName = appName
+        self.passKey = passKey
+        self.groupID = groupID
         self.holdSeconds = holdSeconds
         self.passMinutes = passMinutes
+        self.entriesUsedToday = entriesUsedToday
+        self.dailyEntryLimit = dailyEntryLimit
+        self.groupName = groupName
+        self.groupEntriesUsedToday = groupEntriesUsedToday
+        self.groupDailyLimit = groupDailyLimit
+        self.overtimeAlertMinutes = overtimeAlertMinutes
+        self.launchURLString = launchURLString
+        self.activeScheduleName = activeScheduleName
+        self.mode = mode
         self.isPreview = isPreview
         self.startedAt = startedAt
+    }
+
+    public var isHardBlocked: Bool {
+        if case .hardBlocked = mode { return true }
+        return false
+    }
+
+    public var isEmergency: Bool {
+        if case .emergency = mode { return true }
+        return false
     }
 }
 
@@ -34,61 +83,176 @@ public final class FrictionRouter {
     public private(set) var activeSession: PauseSession?
     public private(set) var isActionLocked: Bool = false
     public private(set) var passesRevision: Int = 0
+    public private(set) var configRevision: Int = 0
+    public private(set) var metricsRevision: Int = 0
 
     private let passStore: PassStore
+    private let configStore: ConfigStore
+    private let usageLogStore: UsageLogStore
     private let exitCoordinator: any AppExitCoordinating
     private let haptics: any HapticsFeedback
+    private let overtimeAlerts: any OvertimeAlertScheduling
     private let clock: @Sendable () -> Date
+    private let calendar: Calendar
     private var readyHapticSessionID: UUID?
 
     public init(
         passStore: PassStore = .shared,
+        configStore: ConfigStore = .shared,
+        usageLogStore: UsageLogStore = .shared,
         exitCoordinator: any AppExitCoordinating = AppExitCoordinator(),
         haptics: any HapticsFeedback = SystemHaptics(),
-        clock: @escaping @Sendable () -> Date = Date.init
+        overtimeAlerts: any OvertimeAlertScheduling = OvertimeNotificationManager.shared,
+        clock: @escaping @Sendable () -> Date = Date.init,
+        calendar: Calendar = .current
     ) {
         self.passStore = passStore
+        self.configStore = configStore
+        self.usageLogStore = usageLogStore
         self.exitCoordinator = exitCoordinator
         self.haptics = haptics
+        self.overtimeAlerts = overtimeAlerts
         self.clock = clock
+        self.calendar = calendar
+    }
+
+    // MARK: - Policy Evaluation & Presentation
+
+    public func evaluateAndResolve(appName: String, autoRegister: Bool = true) -> PolicyDecision {
+        let now = clock()
+        let beforeCount = configStore.load().apps.count
+        if autoRegister {
+            _ = configStore.ensureAppRegistered(appName: appName)
+        }
+        let config = configStore.load()
+        if config.apps.count != beforeCount {
+            configRevision += 1
+        }
+
+        let key = AppNameSanitizer.passKey(for: appName)
+        let hasActivePass = passStore.hasActivePass(for: appName, at: now)
+        let appEntries = usageLogStore.entriesToday(for: key, on: now)
+        let groupEntries = entriesTodayForAppGroup(passKey: key, config: config, on: now)
+
+        return PolicyEngine.evaluate(
+            appName: appName,
+            config: config,
+            hasActivePass: hasActivePass,
+            entriesTodayForApp: appEntries,
+            entriesTodayForGroup: groupEntries,
+            now: now,
+            calendar: calendar
+        )
     }
 
     @discardableResult
-    public func startPause(
-        appName: String?,
-        holdSeconds: Int = CountdownModel.defaultHoldSeconds,
-        passMinutes: Int = PassStore.defaultPassMinutes,
-        isPreview: Bool = false
-    ) -> PauseSession {
-        let sanitized = AppNameSanitizer.sanitize(appName)
-        let clampedHold = CountdownModel.clampSeconds(holdSeconds)
-        let clampedPass = PassStore.clampMinutes(passMinutes)
-
-        isActionLocked = false
-        readyHapticSessionID = nil
-        let session = PauseSession(
-            id: UUID(),
-            appName: sanitized,
-            holdSeconds: clampedHold,
-            passMinutes: clampedPass,
-            isPreview: isPreview,
-            startedAt: clock()
-        )
-        activeSession = session
-        return session
+    public func present(decision: PolicyDecision, isPreview: Bool = false) -> PauseSession? {
+        let now = clock()
+        switch decision {
+        case .allowSilently:
+            return nil
+        case let .pause(plan):
+            isActionLocked = false
+            readyHapticSessionID = nil
+            let mode: PauseSessionMode = plan.isEmergency
+                ? .emergency(capLabel: plan.capContextLabel ?? "Cupo diario alcanzado")
+                : .normal
+            let session = PauseSession(
+                id: UUID(),
+                appName: plan.appName,
+                passKey: plan.passKey,
+                groupID: plan.groupID,
+                holdSeconds: plan.holdSeconds,
+                passMinutes: plan.passMinutes,
+                entriesUsedToday: plan.entriesUsedToday,
+                dailyEntryLimit: plan.dailyEntryLimit,
+                groupName: plan.groupName,
+                groupEntriesUsedToday: plan.groupEntriesUsedToday,
+                groupDailyLimit: plan.groupDailyLimit,
+                overtimeAlertMinutes: plan.overtimeAlertMinutes,
+                launchURLString: plan.launchURLString,
+                activeScheduleName: plan.activeScheduleName,
+                mode: mode,
+                isPreview: isPreview,
+                startedAt: now
+            )
+            activeSession = session
+            return session
+        case let .blocked(context):
+            isActionLocked = false
+            readyHapticSessionID = nil
+            let session = PauseSession(
+                id: UUID(),
+                appName: context.appName,
+                passKey: context.passKey,
+                groupID: context.groupID,
+                holdSeconds: 0,
+                passMinutes: 0,
+                mode: .hardBlocked(context),
+                isPreview: isPreview,
+                startedAt: now
+            )
+            activeSession = session
+            return session
+        }
     }
 
-    public func clearSession(id: UUID) {
-        guard activeSession?.id == id else {
-            return
+    @discardableResult
+    public func startPreviewPause(for appName: String) -> PauseSession {
+        let now = clock()
+        let config = configStore.load()
+        let key = AppNameSanitizer.passKey(for: appName)
+        let appEntries = usageLogStore.entriesToday(for: key, on: now)
+        let groupEntries = entriesTodayForAppGroup(passKey: key, config: config, on: now)
+
+        let decision = PolicyEngine.evaluate(
+            appName: appName,
+            config: config,
+            hasActivePass: false,
+            entriesTodayForApp: appEntries,
+            entriesTodayForGroup: groupEntries,
+            now: now,
+            calendar: calendar
+        )
+
+        if let session = present(decision: decision, isPreview: true) {
+            return session
         }
+
+        // Fallback if app rule is currently disabled: preview with defaults
+        let sanitized = AppNameSanitizer.sanitize(appName)
+        let normDefaults = config.defaults.normalized()
+        let fallback = PauseSession(
+            id: UUID(),
+            appName: sanitized,
+            passKey: key,
+            holdSeconds: normDefaults.baseHoldSeconds,
+            passMinutes: normDefaults.passMinutes,
+            mode: .normal,
+            isPreview: true,
+            startedAt: now
+        )
+        isActionLocked = false
+        readyHapticSessionID = nil
+        activeSession = fallback
+        return fallback
+    }
+
+    /// Clears a pending session without logging any event (used when `continueInForeground` throws).
+    public func clearSession(id: UUID) {
+        guard activeSession?.id == id else { return }
         activeSession = nil
         isActionLocked = false
         readyHapticSessionID = nil
     }
 
+    // MARK: - User Actions & Lifecycle
+
     public func handleReadyReached() {
-        guard let session = activeSession, readyHapticSessionID != session.id else {
+        guard let session = activeSession,
+              !session.isHardBlocked,
+              readyHapticSessionID != session.id
+        else {
             return
         }
         readyHapticSessionID = session.id
@@ -96,38 +260,71 @@ public final class FrictionRouter {
     }
 
     public func handleCancel() {
-        guard !isActionLocked, let session = activeSession else {
-            return
-        }
+        guard !isActionLocked, let session = activeSession else { return }
         isActionLocked = true
         haptics.playCancelImpact()
         activeSession = nil
 
         if !session.isPreview {
+            recordDismissOutcome(for: session)
             exitCoordinator.exitOnCancel()
         }
     }
 
     public func handleEnter() async {
-        guard !isActionLocked, let session = activeSession else {
+        guard !isActionLocked, let session = activeSession, !session.isHardBlocked else {
             return
         }
         isActionLocked = true
         haptics.playEnterSuccess()
         activeSession = nil
 
-        if !session.isPreview {
-            passStore.grantPass(
-                for: session.appName,
-                minutes: session.passMinutes,
-                at: clock()
+        guard !session.isPreview else { return }
+
+        let now = clock()
+        passStore.grantPass(
+            for: session.appName,
+            minutes: session.passMinutes,
+            at: now
+        )
+        passesRevision += 1
+
+        let eventKind: UsageEventKind = session.isEmergency ? .emergencyEntered : .entered
+        let waited = Int(max(0, now.timeIntervalSince(session.startedAt)))
+        let event = usageLogStore.record(
+            UsageEvent(
+                timestamp: now,
+                dayKey: UsageLogStore.dayKey(for: now, calendar: calendar),
+                passKey: session.passKey,
+                appName: session.appName,
+                groupID: session.groupID,
+                kind: eventKind,
+                holdSecondsWaited: waited,
+                passMinutesGranted: session.passMinutes
             )
-            passesRevision += 1
-            await exitCoordinator.exitOnEnter(appName: session.appName)
+        )
+        metricsRevision += 1
+
+        usageLogStore.startActiveSession(passKey: session.passKey, eventID: event.id, at: now)
+
+        if let alertMinutes = session.overtimeAlertMinutes, alertMinutes > 0 {
+            await overtimeAlerts.scheduleOvertimeAlert(
+                appName: session.appName,
+                passKey: session.passKey,
+                afterSeconds: TimeInterval(alertMinutes * 60)
+            )
         }
+
+        await exitCoordinator.exitOnEnter(
+            appName: session.appName,
+            launchURLString: session.launchURLString
+        )
     }
 
     public func handleSceneBackground() {
+        if let session = activeSession, !session.isPreview, !isActionLocked {
+            recordDismissOutcome(for: session)
+        }
         activeSession = nil
         isActionLocked = false
         readyHapticSessionID = nil
@@ -143,14 +340,76 @@ public final class FrictionRouter {
 
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         let items = components?.queryItems ?? []
-        let app = items.first(where: { $0.name == "app" })?.value
-        let hold = items.first(where: { $0.name == "hold" })?.value.flatMap(Int.init)
-            ?? CountdownModel.defaultHoldSeconds
-        let pass = items.first(where: { $0.name == "pass" })?.value.flatMap(Int.init)
-            ?? PassStore.defaultPassMinutes
+        let rawApp = items.first(where: { $0.name == "app" })?.value ?? AppNameSanitizer.defaultAppName
+        let explicitHold = items.first(where: { $0.name == "hold" })?.value.flatMap(Int.init)
+        let explicitPass = items.first(where: { $0.name == "pass" })?.value.flatMap(Int.init)
 
-        startPause(appName: app, holdSeconds: hold, passMinutes: pass, isPreview: false)
+        if explicitHold != nil || explicitPass != nil {
+            let sanitized = AppNameSanitizer.sanitize(rawApp)
+            let key = AppNameSanitizer.passKey(for: sanitized)
+            let rule = configStore.rule(for: sanitized)
+            let defaults = configStore.load().defaults.normalized()
+            isActionLocked = false
+            readyHapticSessionID = nil
+            activeSession = PauseSession(
+                id: UUID(),
+                appName: sanitized,
+                passKey: key,
+                groupID: rule?.groupID,
+                holdSeconds: CountdownModel.clampSeconds(explicitHold ?? rule?.baseHoldSeconds ?? defaults.baseHoldSeconds),
+                passMinutes: PassStore.clampMinutes(explicitPass ?? rule?.passMinutes ?? defaults.passMinutes),
+                overtimeAlertMinutes: (rule?.overtimeAlertEnabled ?? defaults.overtimeAlertEnabled)
+                    ? (rule?.overtimeAlertMinutes ?? defaults.overtimeAlertMinutes)
+                    : nil,
+                launchURLString: rule?.launchURLString ?? AppLaunchCatalog.preset(for: sanitized)?.launchURLString,
+                mode: .normal,
+                isPreview: false,
+                startedAt: clock()
+            )
+            return
+        }
+
+        let decision = evaluateAndResolve(appName: rawApp)
+        _ = present(decision: decision, isPreview: false)
     }
+
+    /// Called when an app reopens while an active pass is still valid (silent background path).
+    public func handleSilentAppOpen(appName: String) async {
+        let now = clock()
+        guard passStore.hasActivePass(for: appName, at: now) else { return }
+
+        let key = AppNameSanitizer.passKey(for: appName)
+        guard let session = usageLogStore.resumeActiveSessionSegment(passKey: key, at: now) else {
+            return
+        }
+
+        let config = configStore.load()
+        let rule = config.apps.first(where: { $0.passKey == key })
+        let alertEnabled = rule?.overtimeAlertEnabled ?? config.defaults.overtimeAlertEnabled
+        let alertMinutes = rule?.overtimeAlertMinutes ?? config.defaults.overtimeAlertMinutes
+
+        guard alertEnabled, alertMinutes > 0 else { return }
+        let remainingSeconds = TimeInterval(alertMinutes * 60 - session.accumulatedSeconds)
+        if remainingSeconds > 0 {
+            await overtimeAlerts.scheduleOvertimeAlert(
+                appName: rule?.displayName ?? AppNameSanitizer.sanitize(appName),
+                passKey: key,
+                afterSeconds: remainingSeconds
+            )
+        }
+    }
+
+    /// Called by `EndAppSessionIntent` (`When [Apps] is Closed`): keeps pass alive, cancels alert, accumulates duration.
+    public func handleAppClosed(appName: String) {
+        let now = clock()
+        let key = AppNameSanitizer.passKey(for: appName)
+        overtimeAlerts.cancelOvertimeAlert(passKey: key)
+        if usageLogStore.endActiveSessionSegment(passKey: key, at: now) != nil {
+            metricsRevision += 1
+        }
+    }
+
+    // MARK: - Passes, Config & Metrics APIs for UI
 
     public func activePasses(at now: Date? = nil) -> [ActivePass] {
         _ = passesRevision
@@ -158,7 +417,147 @@ public final class FrictionRouter {
     }
 
     public func revokePass(key: String) {
-        passStore.revokePass(key: key)
+        let normalized = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        passStore.revokePass(key: normalized)
+        overtimeAlerts.cancelOvertimeAlert(passKey: normalized)
+        usageLogStore.clearActiveSession(passKey: normalized)
         passesRevision += 1
+    }
+
+    public func currentConfig() -> ScreenFrictionConfig {
+        _ = configRevision
+        return configStore.load()
+    }
+
+    public func entriesToday(for passKey: String) -> Int {
+        _ = metricsRevision
+        return usageLogStore.entriesToday(for: passKey, on: clock())
+    }
+
+    public func entriesToday(forGroup groupID: UUID) -> Int {
+        _ = metricsRevision
+        let config = configStore.load()
+        let memberKeys = Set(config.apps.filter { $0.groupID == groupID }.map(\.passKey))
+        return usageLogStore.entriesToday(forGroupMemberPassKeys: memberKeys, on: clock())
+    }
+
+    public func saveApp(_ rule: AppRule) {
+        configStore.upsertApp(rule)
+        configRevision += 1
+    }
+
+    public func deleteApp(id: UUID) {
+        configStore.deleteApp(id: id)
+        configRevision += 1
+    }
+
+    public func saveGroup(_ group: AppGroup, memberAppIDs: Set<UUID>) {
+        configStore.upsertGroup(group, memberAppIDs: memberAppIDs)
+        configRevision += 1
+    }
+
+    public func deleteGroup(id: UUID) {
+        configStore.deleteGroup(id: id)
+        configRevision += 1
+    }
+
+    public func saveSchedule(_ schedule: ProtectedSchedule) {
+        configStore.upsertSchedule(schedule)
+        configRevision += 1
+    }
+
+    public func deleteSchedule(id: UUID) {
+        configStore.deleteSchedule(id: id)
+        configRevision += 1
+    }
+
+    public func saveDefaults(_ defaults: GlobalRuleDefaults) {
+        configStore.updateDefaults(defaults)
+        configRevision += 1
+    }
+
+    public func activeSchedulesNow(at now: Date? = nil) -> [ProtectedSchedule] {
+        _ = configRevision
+        return PolicyEngine.activeSchedules(
+            in: configStore.load(),
+            at: now ?? clock(),
+            calendar: calendar
+        )
+    }
+
+    public func todaySummary(at now: Date? = nil) -> (resisted: Int, entered: Int) {
+        _ = metricsRevision
+        let todayKey = UsageLogStore.dayKey(for: now ?? clock(), calendar: calendar)
+        var resisted = 0
+        var entered = 0
+        for event in usageLogStore.allEvents() where event.dayKey == todayKey {
+            if event.kind.countsAsResisted { resisted += 1 }
+            if event.kind.countsAsEntry { entered += 1 }
+        }
+        return (resisted, entered)
+    }
+
+    public func metricsSummary(period: MetricsPeriod, anchorDate: Date? = nil) -> MetricsSummary {
+        _ = metricsRevision
+        return MetricsCalculator.summarize(
+            events: usageLogStore.allEvents(),
+            period: period,
+            anchorDate: anchorDate ?? clock(),
+            calendar: calendar
+        )
+    }
+
+    public func notificationAuthStatus() async -> NotificationAuthState {
+        await overtimeAlerts.authorizationStatus()
+    }
+
+    public func requestNotificationPermission() async -> Bool {
+        await overtimeAlerts.requestAuthorization()
+    }
+
+    // MARK: - Private Helpers
+
+    private func entriesTodayForAppGroup(
+        passKey: String,
+        config: ScreenFrictionConfig,
+        on now: Date
+    ) -> Int {
+        guard let rule = config.apps.first(where: { $0.passKey == passKey }),
+              let gid = rule.groupID
+        else {
+            return 0
+        }
+        let memberKeys = Set(config.apps.filter { $0.groupID == gid }.map(\.passKey))
+        return usageLogStore.entriesToday(forGroupMemberPassKeys: memberKeys, on: now)
+    }
+
+    private func recordDismissOutcome(for session: PauseSession) {
+        let now = clock()
+        let kind: UsageEventKind
+        switch session.mode {
+        case .normal, .emergency:
+            kind = .resisted
+        case let .hardBlocked(context):
+            switch context.reason {
+            case .schedule:
+                kind = .blockedBySchedule
+            case .appDailyCap, .groupDailyCap:
+                kind = .blockedByCap
+            }
+        }
+
+        let waited = session.isHardBlocked ? 0 : Int(max(0, now.timeIntervalSince(session.startedAt)))
+        usageLogStore.record(
+            UsageEvent(
+                timestamp: now,
+                dayKey: UsageLogStore.dayKey(for: now, calendar: calendar),
+                passKey: session.passKey,
+                appName: session.appName,
+                groupID: session.groupID,
+                kind: kind,
+                holdSecondsWaited: waited
+            )
+        )
+        metricsRevision += 1
     }
 }

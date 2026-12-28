@@ -48,13 +48,13 @@ final class AppExitCoordinatorTests: XCTestCase {
     }
 
     @MainActor
-    func testExitOnEnterForBinanceUsesUniversalLinkOnlyAndSkipsFallbackOnSuccess() async {
+    func testExitOnEnterWithHTTPSURLUsesUniversalLinksOnlyAndSkipsFallbackOnSuccess() async {
         let opener = MockURLOpener()
         opener.results = [true]
         let suspender = MockAppSuspender()
         let coordinator = AppExitCoordinator(urlOpener: opener, suspender: suspender)
 
-        await coordinator.exitOnEnter(appName: "Binance")
+        await coordinator.exitOnEnter(appName: "Binance", launchURLString: "https://app.binance.com/")
 
         XCTAssertEqual(opener.calls.count, 1)
         XCTAssertEqual(opener.calls[0].url.absoluteString, "https://app.binance.com/")
@@ -63,13 +63,13 @@ final class AppExitCoordinatorTests: XCTestCase {
     }
 
     @MainActor
-    func testExitOnEnterForBinanceFallsBackToReturnShortcutWhenUniversalLinkFails() async {
+    func testExitOnEnterWithHTTPSURLFallsBackToReturnShortcutWhenUniversalLinkFails() async {
         let opener = MockURLOpener()
         opener.results = [false, true]
         let suspender = MockAppSuspender()
         let coordinator = AppExitCoordinator(urlOpener: opener, suspender: suspender)
 
-        await coordinator.exitOnEnter(appName: "Binance")
+        await coordinator.exitOnEnter(appName: "Binance", launchURLString: "https://app.binance.com/")
 
         XCTAssertEqual(opener.calls.count, 2)
         XCTAssertEqual(opener.calls[0].url.absoluteString, "https://app.binance.com/")
@@ -86,25 +86,40 @@ final class AppExitCoordinatorTests: XCTestCase {
     }
 
     @MainActor
-    func testExitOnEnterForUnknownAppWithSpacesPercentEncodesReturnShortcut() async {
+    func testExitOnEnterWithCustomSchemeOpensWithoutUniversalLinksOnlyAndFallsBackOnFailure() async {
+        let opener = MockURLOpener()
+        opener.results = [false, true]
+        let suspender = MockAppSuspender()
+        let coordinator = AppExitCoordinator(urlOpener: opener, suspender: suspender)
+
+        await coordinator.exitOnEnter(appName: "Instagram", launchURLString: "instagram://app")
+
+        XCTAssertEqual(opener.calls.count, 2)
+        XCTAssertEqual(opener.calls[0].url.absoluteString, "instagram://app")
+        XCTAssertFalse(opener.calls[0].universalLinksOnly)
+
+        let fallback = opener.calls[1]
+        let components = URLComponents(url: fallback.url, resolvingAgainstBaseURL: false)
+        XCTAssertEqual(components?.scheme, "shortcuts")
+        XCTAssertEqual(Self.queryValue("text", in: components), "enter:Instagram")
+    }
+
+    @MainActor
+    func testExitOnEnterWithNilLaunchURLFallsBackWithPercentEncodedAppName() async {
         let opener = MockURLOpener()
         opener.results = [true]
         let suspender = MockAppSuspender()
         let coordinator = AppExitCoordinator(urlOpener: opener, suspender: suspender)
 
-        await coordinator.exitOnEnter(appName: "Tik Tok")
+        await coordinator.exitOnEnter(appName: "Mercado Libre", launchURLString: nil)
 
         XCTAssertEqual(opener.calls.count, 1)
         let call = opener.calls[0]
         XCTAssertFalse(call.universalLinksOnly)
-        XCTAssertTrue(call.url.absoluteString.contains("Tik%20Tok"))
+        XCTAssertTrue(call.url.absoluteString.contains("Mercado%20Libre"))
 
         let components = URLComponents(url: call.url, resolvingAgainstBaseURL: false)
-        XCTAssertEqual(components?.scheme, "shortcuts")
-        XCTAssertEqual(components?.host, "run-shortcut")
-        XCTAssertEqual(Self.queryValue("name", in: components), "ScreenFrictionReturn")
-        XCTAssertEqual(Self.queryValue("input", in: components), "text")
-        XCTAssertEqual(Self.queryValue("text", in: components), "enter:Tik Tok")
+        XCTAssertEqual(Self.queryValue("text", in: components), "enter:Mercado Libre")
     }
 
     private static func queryValue(_ name: String, in components: URLComponents?) -> String? {

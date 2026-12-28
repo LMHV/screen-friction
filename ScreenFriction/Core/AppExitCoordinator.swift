@@ -16,7 +16,7 @@ public protocol AppSuspending: Sendable {
 @MainActor
 public protocol AppExitCoordinating: Sendable {
     func exitOnCancel()
-    func exitOnEnter(appName: String) async
+    func exitOnEnter(appName: String, launchURLString: String?) async
 }
 
 public struct SystemURLOpener: URLOpening {
@@ -47,10 +47,6 @@ public struct SystemAppSuspender: AppSuspending {
 public struct AppExitCoordinator: AppExitCoordinating {
     public static let returnShortcutName = "ScreenFrictionReturn"
 
-    private static let universalLinksByPassKey: [String: URL] = [
-        "binance": URL(string: "https://app.binance.com/")!,
-    ]
-
     private let urlOpener: any URLOpening
     private let suspender: any AppSuspending
 
@@ -60,10 +56,6 @@ public struct AppExitCoordinator: AppExitCoordinating {
     ) {
         self.urlOpener = urlOpener
         self.suspender = suspender
-    }
-
-    public static func universalLink(for passKey: String) -> URL? {
-        universalLinksByPassKey[passKey.lowercased()]
     }
 
     public static func returnShortcutURL(for appName: String) -> URL? {
@@ -85,15 +77,19 @@ public struct AppExitCoordinator: AppExitCoordinating {
     }
 
     @MainActor
-    public func exitOnEnter(appName: String) async {
+    public func exitOnEnter(appName: String, launchURLString: String?) async {
         let sanitized = AppNameSanitizer.sanitize(appName)
-        let key = AppNameSanitizer.passKey(for: sanitized)
 
-        if let universalLink = Self.universalLink(for: key) {
-            let opened = await urlOpener.open(
-                universalLink,
-                options: [.universalLinksOnly: true]
-            )
+        if let raw = launchURLString?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty,
+           let url = URL(string: raw),
+           let scheme = url.scheme?.lowercased()
+        {
+            let options: [UIApplication.OpenExternalURLOptionsKey: Any] =
+                (scheme == "http" || scheme == "https")
+                    ? [.universalLinksOnly: true]
+                    : [:]
+            let opened = await urlOpener.open(url, options: options)
             if opened {
                 return
             }

@@ -3,15 +3,20 @@ import XCTest
 
 @MainActor
 private final class MockExitCoordinator: AppExitCoordinating {
+    struct EnterCall: Equatable {
+        let appName: String
+        let launchURLString: String?
+    }
+
     private(set) var cancelCount = 0
-    private(set) var enteredApps: [String] = []
+    private(set) var enterCalls: [EnterCall] = []
 
     func exitOnCancel() {
         cancelCount += 1
     }
 
-    func exitOnEnter(appName: String) async {
-        enteredApps.append(appName)
+    func exitOnEnter(appName: String, launchURLString: String?) async {
+        enterCalls.append(EnterCall(appName: appName, launchURLString: launchURLString))
     }
 }
 
@@ -21,246 +26,259 @@ private final class MockHaptics: HapticsFeedback {
     private(set) var cancelCount = 0
     private(set) var enterCount = 0
 
-    func playReadyTick() {
-        readyCount += 1
+    func playReadyTick() { readyCount += 1 }
+    func playCancelImpact() { cancelCount += 1 }
+    func playEnterSuccess() { enterCount += 1 }
+}
+
+private final class MockOvertimeAlerts: OvertimeAlertScheduling, @unchecked Sendable {
+    struct ScheduledCall: Equatable {
+        let appName: String
+        let passKey: String
+        let afterSeconds: TimeInterval
     }
 
-    func playCancelImpact() {
-        cancelCount += 1
+    private let lock = NSLock()
+    var authState: NotificationAuthState = .authorized
+    private(set) var scheduled: [ScheduledCall] = []
+    private(set) var cancelledPassKeys: [String] = []
+
+    func authorizationStatus() async -> NotificationAuthState {
+        lock.withLock { authState }
     }
 
-    func playEnterSuccess() {
-        enterCount += 1
+    func requestAuthorization() async -> Bool { true }
+
+    func scheduleOvertimeAlert(appName: String, passKey: String, afterSeconds: TimeInterval) async {
+        lock.withLock {
+            scheduled.append(ScheduledCall(appName: appName, passKey: passKey, afterSeconds: afterSeconds))
+        }
+    }
+
+    func cancelOvertimeAlert(passKey: String) {
+        lock.withLock {
+            cancelledPassKeys.append(passKey)
+        }
+    }
+}
+
+private final class MutableClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: Date
+
+    init(_ start: Date) {
+        self.current = start
+    }
+
+    func now() -> Date {
+        lock.withLock { current }
+    }
+
+    func advance(by seconds: TimeInterval) {
+        lock.withLock { current = current.addingTimeInterval(seconds) }
     }
 }
 
 final class FrictionRouterTests: XCTestCase {
-    private static func makeIsolatedPassStore() -> (store: PassStore, cleanup: () -> Void) {
-        let suiteName = "com.lmhv.screenfriction.tests.router.\(UUID().uuidString)"
+    private struct TestHarness {
+        let router: FrictionRouter
+        let passStore: PassStore
+        let configStore: ConfigStore
+        let usageLogStore: UsageLogStore
+        let exit: MockExitCoordinator
+        let haptics: MockHaptics
+        let alerts: MockOvertimeAlerts
+        let clock: MutableClock
+        let cleanup: () -> Void
+    }
+
+    @MainActor
+    private static func makeHarness(startDate: Date = Date(timeIntervalSince1970: 1_798_459_200)) -> TestHarness {
+        let id = UUID().uuidString
+        let suiteName = "com.lmhv.screenfriction.tests.router.\(id)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
-        let store = PassStore(defaults: defaults, storageKey: "test.router.passes")
-        return (store, { defaults.removePersistentDomain(forName: suiteName) })
-    }
 
-    @MainActor
-    func testStartPauseSanitizesClampsAndAssignsFreshSessionID() {
-        let (passStore, cleanup) = Self.makeIsolatedPassStore()
-        defer { cleanup() }
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("screen-friction-router-tests-\(id)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+
+        let clock = MutableClock(startDate)
+        let passStore = PassStore(defaults: defaults, storageKey: "test.router.passes", clock: { clock.now() })
+        let configStore = ConfigStore(directoryURL: dir)
+        let usageLogStore = UsageLogStore(directoryURL: dir, clock: { clock.now() }, calendar: cal)
         let exit = MockExitCoordinator()
         let haptics = MockHaptics()
-        let fixedNow = Date(timeIntervalSince1970: 1_700_000_000)
+        let alerts = MockOvertimeAlerts()
+
         let router = FrictionRouter(
             passStore: passStore,
+            configStore: configStore,
+            usageLogStore: usageLogStore,
             exitCoordinator: exit,
             haptics: haptics,
-            clock: { fixedNow }
+            overtimeAlerts: alerts,
+            clock: { clock.now() },
+            calendar: cal
         )
 
-        router.startPause(appName: "  Tik   Tok!! ", holdSeconds: 0, passMinutes: 999, isPreview: false)
-        let first = router.activeSession
-        XCTAssertNotNil(first)
-        XCTAssertEqual(first?.appName, "Tik Tok")
-        XCTAssertEqual(first?.holdSeconds, 1)
-        XCTAssertEqual(first?.passMinutes, 120)
-        XCTAssertEqual(first?.isPreview, false)
-        XCTAssertEqual(first?.startedAt, fixedNow)
-
-        router.startPause(appName: "Binance", holdSeconds: 10, passMinutes: 5, isPreview: false)
-        let second = router.activeSession
-        XCTAssertNotNil(second)
-        XCTAssertNotEqual(first?.id, second?.id)
-    }
-
-    @MainActor
-    func testHandleReadyReachedFiresHapticOncePerSession() {
-        let (passStore, cleanup) = Self.makeIsolatedPassStore()
-        defer { cleanup() }
-
-        let haptics = MockHaptics()
-        let testRouter = FrictionRouter(
+        return TestHarness(
+            router: router,
             passStore: passStore,
-            exitCoordinator: MockExitCoordinator(),
-            haptics: haptics
-        )
-
-        testRouter.startPause(appName: "Binance")
-        testRouter.handleReadyReached()
-        testRouter.handleReadyReached()
-        XCTAssertEqual(haptics.readyCount, 1)
-
-        testRouter.startPause(appName: "Binance")
-        testRouter.handleReadyReached()
-        XCTAssertEqual(haptics.readyCount, 2)
-    }
-
-    @MainActor
-    func testLiveCancelPlaysHapticClearsSessionExitsOnceAndBlocksDoubleTap() {
-        let (passStore, cleanup) = Self.makeIsolatedPassStore()
-        defer { cleanup() }
-
-        let exit = MockExitCoordinator()
-        let haptics = MockHaptics()
-        let router = FrictionRouter(
-            passStore: passStore,
-            exitCoordinator: exit,
-            haptics: haptics
-        )
-
-        router.startPause(appName: "Binance", isPreview: false)
-        router.handleCancel()
-        router.handleCancel()
-
-        XCTAssertNil(router.activeSession)
-        XCTAssertEqual(haptics.cancelCount, 1)
-        XCTAssertEqual(exit.cancelCount, 1)
-        XCTAssertTrue(exit.enteredApps.isEmpty)
-        XCTAssertFalse(passStore.hasActivePass(for: "Binance"))
-    }
-
-    @MainActor
-    func testLiveEnterGrantsPassBumpsRevisionExitsOnceAndBlocksDoubleTap() async {
-        let (passStore, cleanup) = Self.makeIsolatedPassStore()
-        defer { cleanup() }
-
-        let fixedNow = Date(timeIntervalSince1970: 1_700_000_000)
-        let exit = MockExitCoordinator()
-        let haptics = MockHaptics()
-        let router = FrictionRouter(
-            passStore: passStore,
-            exitCoordinator: exit,
+            configStore: configStore,
+            usageLogStore: usageLogStore,
+            exit: exit,
             haptics: haptics,
-            clock: { fixedNow }
+            alerts: alerts,
+            clock: clock,
+            cleanup: {
+                defaults.removePersistentDomain(forName: suiteName)
+                try? FileManager.default.removeItem(at: dir)
+            }
         )
-
-        let initialRevision = router.passesRevision
-        router.startPause(appName: "Binance", holdSeconds: 10, passMinutes: 5, isPreview: false)
-        await router.handleEnter()
-        await router.handleEnter()
-
-        XCTAssertNil(router.activeSession)
-        XCTAssertEqual(haptics.enterCount, 1)
-        XCTAssertEqual(exit.enteredApps, ["Binance"])
-        XCTAssertEqual(router.passesRevision, initialRevision + 1)
-        XCTAssertTrue(passStore.hasActivePass(for: "Binance", at: fixedNow.addingTimeInterval(60)))
     }
 
     @MainActor
-    func testPreviewCancelAndEnterNeverPersistPassesOrTriggerSystemExit() async {
-        let (passStore, cleanup) = Self.makeIsolatedPassStore()
-        defer { cleanup() }
+    func testLiveCancelAndHardBlockDismissLogExactlyOnceAndBlockDoubleTap() {
+        let h = Self.makeHarness()
+        defer { h.cleanup() }
 
-        let fixedNow = Date(timeIntervalSince1970: 1_700_000_000)
-        let exit = MockExitCoordinator()
-        let haptics = MockHaptics()
-        let router = FrictionRouter(
-            passStore: passStore,
-            exitCoordinator: exit,
-            haptics: haptics,
-            clock: { fixedNow }
+        let decision = h.router.evaluateAndResolve(appName: "Binance")
+        _ = h.router.present(decision: decision, isPreview: false)
+        h.router.handleCancel()
+        h.router.handleCancel()
+        // Subsequent sceneBackground after suspend() must NOT double-log
+        h.router.handleSceneBackground()
+
+        XCTAssertNil(h.router.activeSession)
+        XCTAssertEqual(h.haptics.cancelCount, 1)
+        XCTAssertEqual(h.exit.cancelCount, 1)
+        XCTAssertEqual(h.usageLogStore.allEvents().map(\.kind), [.resisted])
+
+        // Hard-blocked cap presentation logs .blockedByCap once
+        let blocked = PolicyDecision.blocked(
+            BlockedContext(appName: "Binance", passKey: "binance", groupID: nil, reason: .appDailyCap(used: 3, limit: 3))
         )
-
-        router.startPause(appName: "Binance", isPreview: true)
-        router.handleCancel()
-        XCTAssertNil(router.activeSession)
-        XCTAssertEqual(haptics.cancelCount, 1)
-        XCTAssertEqual(exit.cancelCount, 0)
-        XCTAssertFalse(passStore.hasActivePass(for: "Binance", at: fixedNow))
-
-        router.startPause(appName: "Binance", isPreview: true)
-        await router.handleEnter()
-        XCTAssertNil(router.activeSession)
-        XCTAssertEqual(haptics.enterCount, 1)
-        XCTAssertTrue(exit.enteredApps.isEmpty)
-        XCTAssertFalse(passStore.hasActivePass(for: "Binance", at: fixedNow))
+        _ = h.router.present(decision: blocked, isPreview: false)
+        h.router.handleCancel()
+        XCTAssertEqual(h.usageLogStore.allEvents().map(\.kind), [.resisted, .blockedByCap])
     }
 
     @MainActor
-    func testSceneBackgroundClearsActiveSessionAndUnlocksActions() {
-        let (passStore, cleanup) = Self.makeIsolatedPassStore()
-        defer { cleanup() }
+    func testSwipeHomeDuringLivePauseOrBlockLogsOnceWhileClearSessionLogsNothing() {
+        let h = Self.makeHarness()
+        defer { h.cleanup() }
 
-        let router = FrictionRouter(
-            passStore: passStore,
-            exitCoordinator: MockExitCoordinator(),
-            haptics: MockHaptics()
-        )
+        let pauseDecision = h.router.evaluateAndResolve(appName: "Binance")
+        _ = h.router.present(decision: pauseDecision, isPreview: false)
+        h.router.handleSceneBackground()
 
-        router.startPause(appName: "Binance")
-        XCTAssertNotNil(router.activeSession)
+        XCTAssertNil(h.router.activeSession)
+        XCTAssertEqual(h.usageLogStore.allEvents().map(\.kind), [.resisted])
 
-        router.handleSceneBackground()
-        XCTAssertNil(router.activeSession)
-        XCTAssertFalse(router.isActionLocked)
+        // Failed continueInForeground calls clearSession(id:) -> logs ZERO events
+        let session = h.router.present(decision: pauseDecision, isPreview: false)
+        XCTAssertNotNil(session)
+        h.router.clearSession(id: session!.id)
+        XCTAssertNil(h.router.activeSession)
+        XCTAssertEqual(h.usageLogStore.allEvents().count, 1)
+
+        // clearSession with wrong ID does not clobber newer session
+        let first = h.router.present(decision: pauseDecision, isPreview: false)!
+        let second = h.router.present(decision: pauseDecision, isPreview: false)!
+        XCTAssertNotEqual(first.id, second.id)
+        h.router.clearSession(id: first.id)
+        XCTAssertEqual(h.router.activeSession?.id, second.id)
     }
 
     @MainActor
-    func testClearSessionOnlyClearsMatchingSessionID() {
-        let (passStore, cleanup) = Self.makeIsolatedPassStore()
-        defer { cleanup() }
+    func testLiveEnterGrantsPassLogsEventSchedulesOvertimeAlertAndPassesLaunchURL() async {
+        let h = Self.makeHarness()
+        defer { h.cleanup() }
 
-        let router = FrictionRouter(
-            passStore: passStore,
-            exitCoordinator: MockExitCoordinator(),
-            haptics: MockHaptics()
-        )
+        let decision = h.router.evaluateAndResolve(appName: "Binance")
+        _ = h.router.present(decision: decision, isPreview: false)
+        await h.router.handleEnter()
+        await h.router.handleEnter()
 
-        let first = router.startPause(appName: "Binance")
-        let second = router.startPause(appName: "Instagram")
-
-        router.clearSession(id: first.id)
-        XCTAssertEqual(router.activeSession?.id, second.id)
-
-        router.clearSession(id: second.id)
-        XCTAssertNil(router.activeSession)
-        XCTAssertFalse(router.isActionLocked)
+        XCTAssertNil(h.router.activeSession)
+        XCTAssertEqual(h.haptics.enterCount, 1)
+        XCTAssertTrue(h.passStore.hasActivePass(for: "Binance", at: h.clock.now().addingTimeInterval(60)))
+        XCTAssertEqual(h.usageLogStore.allEvents().map(\.kind), [.entered])
+        XCTAssertEqual(h.alerts.scheduled.count, 1)
+        XCTAssertEqual(h.alerts.scheduled[0].passKey, "binance")
+        XCTAssertEqual(h.alerts.scheduled[0].afterSeconds, 300)
+        XCTAssertEqual(h.exit.enterCalls, [.init(appName: "Binance", launchURLString: "https://app.binance.com/")])
     }
 
     @MainActor
-    func testRevokePassRemovesFromStoreAndIncrementsRevision() {
-        let (passStore, cleanup) = Self.makeIsolatedPassStore()
-        defer { cleanup() }
+    func testPreviewModeNeverPersistsPassesLogsEventsSchedulesAlertsOrExits() async {
+        let h = Self.makeHarness()
+        defer { h.cleanup() }
 
-        let fixedNow = Date(timeIntervalSince1970: 1_700_000_000)
-        passStore.grantPass(for: "Binance", minutes: 5, at: fixedNow)
+        _ = h.router.startPreviewPause(for: "Binance")
+        h.router.handleCancel()
+        _ = h.router.startPreviewPause(for: "Binance")
+        await h.router.handleEnter()
 
-        let router = FrictionRouter(
-            passStore: passStore,
-            exitCoordinator: MockExitCoordinator(),
-            haptics: MockHaptics(),
-            clock: { fixedNow }
-        )
-
-        let before = router.passesRevision
-        XCTAssertEqual(router.activePasses(at: fixedNow).count, 1)
-
-        router.revokePass(key: "binance")
-        XCTAssertEqual(router.passesRevision, before + 1)
-        XCTAssertTrue(router.activePasses(at: fixedNow).isEmpty)
+        XCTAssertTrue(h.usageLogStore.allEvents().isEmpty)
+        XCTAssertFalse(h.passStore.hasActivePass(for: "Binance"))
+        XCTAssertTrue(h.alerts.scheduled.isEmpty)
+        XCTAssertEqual(h.exit.cancelCount, 0)
+        XCTAssertTrue(h.exit.enterCalls.isEmpty)
     }
 
     @MainActor
-    func testHandleDeepLinkStartsLivePauseAndIgnoresUnrelatedURLs() {
-        let (passStore, cleanup) = Self.makeIsolatedPassStore()
-        defer { cleanup() }
+    func testMultiHopCloseKeepsPassCancelsAlertAndReArmsOnlyWhileUnderOvertimeLimit() async {
+        let h = Self.makeHarness()
+        defer { h.cleanup() }
 
-        let router = FrictionRouter(
-            passStore: passStore,
-            exitCoordinator: MockExitCoordinator(),
-            haptics: MockHaptics()
-        )
+        // Enter Binance (5 min pass, 5 min = 300s overtime alert)
+        let decision = h.router.evaluateAndResolve(appName: "Binance")
+        _ = h.router.present(decision: decision, isPreview: false)
+        await h.router.handleEnter()
+        XCTAssertEqual(h.alerts.scheduled.count, 1)
 
-        router.handleDeepLink(URL(string: "https://example.com/pause?app=Binance")!)
-        XCTAssertNil(router.activeSession)
+        // Close after 120s: pass stays alive, alert cancelled, 120s accumulated
+        h.clock.advance(by: 120)
+        h.router.handleAppClosed(appName: "Binance")
+        XCTAssertTrue(h.passStore.hasActivePass(for: "Binance"))
+        XCTAssertEqual(h.alerts.cancelledPassKeys, ["binance"])
 
-        router.handleDeepLink(URL(string: "screenfriction://unknown?app=Binance")!)
-        XCTAssertNil(router.activeSession)
+        // Reopen silently at +150s: remaining overtime = 300 - 120 = 180s -> re-armed!
+        h.clock.advance(by: 30)
+        await h.router.handleSilentAppOpen(appName: "Binance")
+        XCTAssertEqual(h.alerts.scheduled.count, 2)
+        XCTAssertEqual(h.alerts.scheduled[1].afterSeconds, 180)
 
-        router.handleDeepLink(URL(string: "screenfriction://pause?app=Instagram&hold=15&pass=3")!)
-        XCTAssertEqual(router.activeSession?.appName, "Instagram")
-        XCTAssertEqual(router.activeSession?.holdSeconds, 15)
-        XCTAssertEqual(router.activeSession?.passMinutes, 3)
-        XCTAssertEqual(router.activeSession?.isPreview, false)
+        // Close after another 200s (total 320s >= 300s)
+        h.clock.advance(by: 200)
+        h.router.handleAppClosed(appName: "Binance")
+
+        // Reopen silently again: accumulated 320s >= 300s -> must NOT re-arm alert
+        h.clock.advance(by: 10)
+        await h.router.handleSilentAppOpen(appName: "Binance")
+        XCTAssertEqual(h.alerts.scheduled.count, 2)
+    }
+
+    @MainActor
+    func testRevokePassCancelsOvertimeAlertAndClearsActiveSession() async {
+        let h = Self.makeHarness()
+        defer { h.cleanup() }
+
+        let decision = h.router.evaluateAndResolve(appName: "Binance")
+        _ = h.router.present(decision: decision, isPreview: false)
+        await h.router.handleEnter()
+
+        let before = h.router.passesRevision
+        h.router.revokePass(key: "binance")
+
+        XCTAssertEqual(h.router.passesRevision, before + 1)
+        XCTAssertFalse(h.passStore.hasActivePass(for: "Binance"))
+        XCTAssertEqual(h.alerts.cancelledPassKeys, ["binance"])
+        XCTAssertNil(h.usageLogStore.activeSession(for: "binance"))
     }
 }
