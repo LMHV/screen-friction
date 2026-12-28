@@ -4,7 +4,7 @@ ScreenFriction v2 es una app nativa SwiftUI (`$0/año`, compilada en GitHub Acti
 
 ---
 
-## 1. Instalar `ScreenFriction.ipa` (v2.1.0)
+## 1. Instalar `ScreenFriction.ipa` (v2.2.0)
 
 1. Descargá el artefacto **`ScreenFriction-ipa`** desde GitHub Actions (**Actions → Build iOS IPA → Artifacts**) o por terminal:
    ```bash
@@ -12,9 +12,10 @@ ScreenFriction v2 es una app nativa SwiftUI (`$0/año`, compilada en GitHub Acti
    ```
 2. En **`iloader`** (`~/Applications/iloader-linux-amd64.AppImage`), elegí `ScreenFriction.ipa` e instalalo por USB.
 3. Abrí **ScreenFriction** una vez desde el Home Screen:
-   - En la pestaña **Reglas**, tocá **Permitir notificaciones** si querés avisos locales al superar X minutos o cuando se cumple el tiempo de espera del bloqueo.
-   - Agregá tus apps protegidas, grupos compartidos y horarios directamente desde **Reglas** (Binance ya viene preconfigurada y el catálogo rápido incluye **Lemon Cash** con Universal Link directo `https://lemon.me/app/`).
-   - Opcional: activá **Bloqueo de configuración (Modo Estricto)** al principio de **Reglas** para impedir editar o desactivar reglas existentes fuera de tu ventana semanal elegida (ej. Dom 10:00–12:00) o tras una espera diferida (5 min a 72 h). Mientras esté bloqueado seguís pudiendo sumar apps, grupos (solo con apps sin grupo) y horarios nuevos, además de revocar pases activos desde **Hoy**.
+   - En la pestaña **Reglas → Herramientas y apariencia**, elegí tu tema (**Sistema / Claro / Oscuro**), tocá **Permitir notificaciones** y usá **Probar pausa** cuando quieras previsualizar una app.
+   - Agregá tus apps protegidas, grupos compartidos y horarios directamente desde **Reglas** (ahora con sliders sin saltos de línea, slider de 2 extremos para franjas horarias y guía `(i)` para Bloqueo total vs Pausa estricta).
+   - En **Hoy**, el botón **Revocar todos** desactiva de golpe todos los pases vigentes (y se muestra grisado cuando no hay pases activos).
+   - Opcional: activá **Bloqueo de configuración (Modo Estricto)** al principio de **Reglas** para impedir editar, borrar o restablecer métricas/reglas existentes fuera de tu ventana semanal elegida o tras una espera diferida (5 min a 72 h). Mientras esté bloqueado seguís pudiendo sumar apps, grupos (solo con apps sin grupo) y horarios nuevos, cambiar el tema visual, probar pausas o revocar pases en **Hoy**.
 
 ---
 
@@ -58,4 +59,4 @@ Si querés que el aviso local de X minutos **se cancele automáticamente cuando 
 
 Al tocar **"Entrar"**, ScreenFriction intenta abrir la app usando el **Enlace directo** configurado en su regla (Universal Link `https://...` con `[.universalLinksOnly: true]` para nunca abrir Safari; por ejemplo `https://app.binance.com/` para Binance y `https://lemon.me/app/` para Lemon Cash). Si una app no tiene enlace o no responde, cae automáticamente en tu Shortcut **`ScreenFrictionReturn`** pasándole `enter:<NombreApp>`.
 
-> Si actualizás desde v2.0.0 y ya tenías creada la regla de Lemon Cash sin enlace directo, editá su regla y pegá `https://lemon.me/app/` en **Enlace directo al entrar** (o borrala y agregala desde el chip rápido **Lemon Cash**). Si te aparecía el nombre concatenado `BinanceLemon Cash`, eliminá la acción vieja en Shortcuts y volvé a agregarla para limpiar el texto guardado `"Binance"`.
+> Para apps conocidas del catálogo (como Binance o Lemon Cash), si dejás vacío el enlace directo ScreenFriction usa automáticamente el Universal Link del catálogo — incluso para reglas ya creadas antes de `v2.1.0`. Si te aparecía el nombre concatenado `BinanceLemon Cash`, eliminá la acción vieja en Shortcuts y volvé a agregarla para limpiar el texto guardado `"Binance"`.

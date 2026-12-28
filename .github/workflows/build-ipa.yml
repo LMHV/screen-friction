@@ -25,7 +25,15 @@ jobs:
 
       - name: Install XcodeGen and generate Xcode project
         run: |
-          command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            mkdir -p "$RUNNER_TEMP/xcodegen-pkg" "$RUNNER_TEMP/xcodegen-prefix"
+            if curl -fsSL --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o "$RUNNER_TEMP/xcodegen.zip"; then
+              unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen-pkg"
+              "$RUNNER_TEMP/xcodegen-pkg/xcodegen/install.sh" "$RUNNER_TEMP/xcodegen-prefix"
+              export PATH="$RUNNER_TEMP/xcodegen-prefix/bin:$PATH"
+            fi
+          fi
+          xcodegen --version || brew install xcodegen
           xcodegen generate
 
       - name: Run unit tests on iOS Simulator
@@ -86,7 +94,8 @@ jobs:
           with open(sys.argv[1], "rb") as f:
               info = plistlib.load(f)
           assert info.get("UIDeviceFamily") == [1], f"Unexpected UIDeviceFamily: {info.get('UIDeviceFamily')}"
-          assert info.get("CFBundleShortVersionString") == "2.1.0", f"Unexpected version: {info.get('CFBundleShortVersionString')}"
+          assert info.get("CFBundleShortVersionString") == "2.2.0", f"Unexpected version: {info.get('CFBundleShortVersionString')}"
+          assert "UIUserInterfaceStyle" not in info, f"Unexpected forced UIUserInterfaceStyle: {info.get('UIUserInterfaceStyle')}"
           assert info.get("UISupportedInterfaceOrientations") == ["UIInterfaceOrientationPortrait"], f"Unexpected orientations: {info.get('UISupportedInterfaceOrientations')}"
           assert info.get("LSApplicationQueriesSchemes") == ["shortcuts"], f"Unexpected schemes: {info.get('LSApplicationQueriesSchemes')}"
           print("Info.plist constraints verified:", info["UIDeviceFamily"], info["CFBundleShortVersionString"])

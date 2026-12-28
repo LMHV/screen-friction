@@ -4,20 +4,20 @@ App nativa personal para iOS (**Swift 6 + SwiftUI + iOS 26 `AppIntents` + `Swift
 
 ## Funcionalidades principales
 
-- **Reglas por app y grupos compartidos:** configurá desde la pestaña **Reglas** apps del catálogo (incluyendo **Binance** y **Lemon Cash** con Universal Links directos) o personalizadas con pausa base (`HOLD`), duración de pase (`PASS`), cupo diario de ingresos, enlace directo de retorno y grupos compartidos (ej. *Redes*: 5 ingresos compartidos entre varias apps).
-- **Bloqueo de configuración (Modo Estricto):** impide editar, desactivar o borrar reglas existentes por impulso mediante una **ventana semanal programada** (con soporte overnight), una **espera diferida** (5 min a 72 h con aviso local al cumplirse y activación explícita) o **ambos**; siguiendo la Regla C, mientras esté bloqueado podés seguir agregando apps, grupos (solo apps sin grupo) y horarios nuevos, o revocar pases en **Hoy**.
-- **Fricción progresiva + comportamiento al agotar el cupo:** cada ingreso del día escala la pausa hasta un tope configurable (`base + incremento * ingresosHoy`), y al agotar el cupo elige entre **Bloqueo total hasta mañana** o **Pase de emergencia** (espera extendida).
-- **Horarios protegidos (Schedules):** franjas configurables por días de la semana (con soporte de horarios nocturnos que cruzan medianoche, ej. `23:00 → 07:00`) en modo **Bloqueo total** o **Pausa estricta**.
-- **Aviso local tras X minutos:** notifica localmente (`UNUserNotificationCenter`) cuando superás tu tiempo configurado en una app; con el intent opcional **`End App Session`** (`When [Apps] is Closed`) cancela el aviso al salir y registra tiempo real de sesión manteniendo vivo el pase.
-- **Métricas semanales y mensuales (`Swift Charts`):** vista **Semana (7d)** / **Mes (30d)** con impulsos frenados vs ingresos, tasa de resistencia %, días respetados, tiempo estimado, gráfico diario apilado y desglose por app.
+- **Reglas por app y grupos compartidos:** configurá desde la pestaña **Reglas** apps del catálogo (incluyendo **Binance** y **Lemon Cash** con fallback automático de Universal Links directos) o personalizadas mediante sliders de pausa base (`1 s – 2 min`), incremento progresivo (`0 s – 5 min`), tope máximo (`hasta 10 min`), duración de pase (`1 – 60 min`), cupo diario (`1 – 100`) y grupos compartidos.
+- **Tema Light / Dark / Sistema:** paleta Threshold adaptativa (papel editorial cálido en modo claro y olivo oscuro en modo oscuro) configurable en toda la app incluida la pantalla de pausa.
+- **Horarios protegidos (Schedules):** selector visual con **slider de 2 extremos (`00:00 – 24:00`)** con soporte de horarios nocturnos (`22:00 → 07:00`), modo 24 h, y guía `(i)` para **Bloqueo total** vs **Pausa estricta** (hasta `10 min`).
+- **Bloqueo de configuración (Modo Estricto):** impide editar, desactivar, borrar reglas existentes o restablecer métricas por impulso mediante una **ventana semanal programada** (con slider de 2 extremos y cálculo seguro ante DST), una **espera diferida** (`5 min – 72 h` con aviso local al cumplirse y activación explícita) o **ambos**; siguiendo la Regla C, mientras esté bloqueado podés seguir agregando apps, grupos (solo apps sin grupo) y horarios nuevos, cambiar el tema, probar pausas o revocar pases en **Hoy** (**Revocar todos**).
+- **Aviso local tras X minutos:** notifica localmente (`UNUserNotificationCenter`, `1 – 60 min`) cuando superás tu tiempo configurado en una app; con el intent opcional **`End App Session`** (`When [Apps] is Closed`) cancela el aviso al salir y registra tiempo real de sesión manteniendo vivo el pase.
+- **Métricas semanales y mensuales (`Swift Charts`) + Reset:** vista **Semana (7d)** / **Mes (30d)** con impulsos frenados vs ingresos, tasa de resistencia %, días respetados, tiempo estimado, gráfico diario apilado, desglose por app y botón **Restablecer** para limpiar métricas y pases activos manteniendo intactas todas tus reglas.
 - **Un único Shortcut en iOS 27:** conectá `When [Apps] is Opened` → `Get Current App` → `Check Friction` y gestioná toda la configuración desde adentro de ScreenFriction.
 
 ## Estructura del proyecto
 
-- `project.yml` — definición XcodeGen (`iOS 26.0`, Swift `6.0`, iPhone-only portrait, `v2.1.0`).
+- `project.yml` — definición XcodeGen (`iOS 26.0`, Swift `6.0`, iPhone-only portrait, `v2.2.0`).
 - `ScreenFriction/Core/` — `DomainModels`, `AppNameSanitizer`, `AppLaunchCatalog`, `ConfigStore`, `UsageLogStore`, `PassStore`, `PolicyEngine`, `SettingsLockEngine`, `MetricsCalculator`, `CountdownModel`, `OvertimeNotificationManager`, `Haptics`, `AppExitCoordinator`, `FrictionRouter`.
 - `ScreenFriction/Intents/` — `CheckFrictionIntent`, `HasActivePassIntent`, `OpenFrictionScreenIntent`, `EndAppSessionIntent`, `ScreenFrictionShortcuts`.
-- `ScreenFriction/UI/` — `Theme`, `ThresholdEmblem`, `TicketCard`, `PauseView`, `MainTabView`, `TodayView`, `RulesView`, `AppRuleEditorView`, `GroupEditorView`, `ScheduleEditorView`, `SettingsLockEditorView`, `MetricsView`.
+- `ScreenFriction/UI/` — `Theme`, `ThresholdControls`, `ThresholdEmblem`, `TicketCard`, `PauseView`, `MainTabView`, `TodayView`, `RulesView`, `AppRuleEditorView`, `GroupEditorView`, `ScheduleEditorView`, `SettingsLockEditorView`, `MetricsView`.
 - `ScreenFrictionTests/` — suite `XCTest` ejecutada en simulador iOS 26 en CI.
 - `.github/workflows/build-ipa.yml` — genera el proyecto con `xcodegen`, corre `xcodebuild test`, compila el `.app` Release sin firma, verifica `Info.plist` + `Metadata.appintents/` y publica `ScreenFriction.ipa`.
 
