@@ -221,33 +221,52 @@ public enum KineticBreathingGeometry: Sendable {
     }()
 
     /// Precomputed 8 orbital ribbon rings for the Fluid Sphere.
-    public static let fluidRings: [FluidRingSpec] = (0..<8).map { idx in
-        FluidRingSpec(
-            tiltX: (Double(idx) / 8.0) * Double.pi,
-            tiltZ: (Double(idx) * 1.61803398875).truncatingRemainder(dividingBy: 1.0) * Double.pi,
-            speed: (idx % 2 == 0 ? 1.0 : -1.0) * (0.28 + Double(idx % 3) * 0.13),
-            toneIndex: idx % 3,
-            shellIndex: idx
-        )
-    }
+    public static let fluidRings: [FluidRingSpec] = {
+        var rings: [FluidRingSpec] = []
+        rings.reserveCapacity(8)
+        for idx in 0..<8 {
+            let tiltX: Double = (Double(idx) / 8.0) * Double.pi
+            let goldenFrac: Double = (Double(idx) * 1.61803398875).truncatingRemainder(dividingBy: 1.0)
+            let tiltZ: Double = goldenFrac * Double.pi
+            let direction: Double = (idx % 2 == 0) ? 1.0 : -1.0
+            let speed: Double = direction * (0.28 + Double(idx % 3) * 0.13)
+            rings.append(
+                FluidRingSpec(
+                    tiltX: tiltX,
+                    tiltZ: tiltZ,
+                    speed: speed,
+                    toneIndex: idx % 3,
+                    shellIndex: idx
+                )
+            )
+        }
+        return rings
+    }()
 
     /// Precomputed 220 golden-angle phyllotaxis points on the unit sphere.
     public static let fibonacciCount = 220
     public static let fibonacciSeeds: [FibonacciSeed] = {
-        let goldenAngle = Double.pi * (3.0 - 5.0.squareRoot())
-        return (0..<fibonacciCount).map { i in
-            let t = Double(i) / Double(fibonacciCount - 1)
-            let y = 1.0 - 2.0 * t
-            let r = max(0.0, 1.0 - y * y).squareRoot()
-            let theta = goldenAngle * Double(i)
-            return FibonacciSeed(
-                base: KineticPoint3D(cos(theta) * r, y, sin(theta) * r),
-                latitude: acos(min(1.0, max(-1.0, y))),
-                longitude: theta,
-                normalizedIndex: t,
-                toneIndex: i % 3
+        let goldenAngle: Double = Double.pi * (3.0 - 5.0.squareRoot())
+        var seeds: [FibonacciSeed] = []
+        seeds.reserveCapacity(fibonacciCount)
+        let denom: Double = Double(fibonacciCount - 1)
+        for i in 0..<fibonacciCount {
+            let t: Double = Double(i) / denom
+            let y: Double = 1.0 - 2.0 * t
+            let r: Double = max(0.0, 1.0 - y * y).squareRoot()
+            let theta: Double = goldenAngle * Double(i)
+            let clampedY: Double = min(1.0, max(-1.0, y))
+            seeds.append(
+                FibonacciSeed(
+                    base: KineticPoint3D(cos(theta) * r, y, sin(theta) * r),
+                    latitude: acos(clampedY),
+                    longitude: theta,
+                    normalizedIndex: t,
+                    toneIndex: i % 3
+                )
             )
         }
+        return seeds
     }()
 
     /// Returns the exact maximum safe base 3D radius so that even at peak expansion (`e == 1.0`),
