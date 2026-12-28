@@ -34,8 +34,54 @@ public enum ThresholdTheme {
         .system(size: 19, weight: .regular, design: .serif)
     }
 
+    public static func headingFont() -> Font {
+        .system(size: 24, weight: .regular, design: .serif)
+    }
+
     public static func microLabelFont() -> Font {
         .system(size: 11.5, weight: .semibold, design: .default)
+    }
+}
+
+public enum ThresholdFormatting {
+    public static func minuteOfDay(_ minute: Int) -> String {
+        let clamped = min(1439, max(0, minute))
+        let h = clamped / 60
+        let m = clamped % 60
+        return String(format: "%02d:%02d", h, m)
+    }
+
+    public static func weekdaySummary(_ weekdays: Set<Int>) -> String {
+        if weekdays == ProtectedSchedule.allWeekdays {
+            return "Todos los días"
+        }
+        if weekdays == [2, 3, 4, 5, 6] {
+            return "Lun – Vie"
+        }
+        if weekdays == [1, 7] {
+            return "Sáb – Dom"
+        }
+        let ordered: [(Int, String)] = [
+            (2, "L"), (3, "M"), (4, "X"), (5, "J"), (6, "V"), (7, "S"), (1, "D"),
+        ]
+        return ordered
+            .filter { weekdays.contains($0.0) }
+            .map(\.1)
+            .joined(separator: " · ")
+    }
+
+    public static func minuteDate(_ minute: Int, calendar: Calendar = .current) -> Date {
+        let clamped = min(1439, max(0, minute))
+        var comps = calendar.dateComponents([.year, .month, .day], from: Date())
+        comps.hour = clamped / 60
+        comps.minute = clamped % 60
+        return calendar.date(from: comps) ?? Date()
+    }
+
+    public static func minuteOfDay(from date: Date, calendar: Calendar = .current) -> Int {
+        let h = calendar.component(.hour, from: date)
+        let m = calendar.component(.minute, from: date)
+        return min(1439, max(0, h * 60 + m))
     }
 }
 
@@ -56,6 +102,84 @@ public struct ThresholdBackdrop: View {
             )
         }
         .ignoresSafeArea()
+    }
+}
+
+public struct ThresholdPill: View {
+    public let text: String
+    public let tint: Color
+
+    public init(_ text: String, tint: Color = ThresholdTheme.accentSage) {
+        self.text = text
+        self.tint = tint
+    }
+
+    public var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .semibold))
+            .tracking(0.8)
+            .foregroundStyle(tint)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(
+                Capsule()
+                    .fill(tint.opacity(0.14))
+            )
+            .overlay(
+                Capsule()
+                    .stroke(tint.opacity(0.26), lineWidth: 1)
+            )
+    }
+}
+
+public struct ThresholdSectionHeader: View {
+    public let title: String
+    public let actionTitle: String?
+    public let action: (() -> Void)?
+
+    public init(_ title: String, actionTitle: String? = nil, action: (() -> Void)? = nil) {
+        self.title = title
+        self.actionTitle = actionTitle
+        self.action = action
+    }
+
+    public var body: some View {
+        HStack {
+            Text(title.uppercased())
+                .font(ThresholdTheme.microLabelFont())
+                .tracking(1.6)
+                .foregroundStyle(ThresholdTheme.inkSecondary)
+
+            Spacer()
+
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(ThresholdTheme.accentSage)
+            }
+        }
+    }
+}
+
+public struct ThresholdCardSurface<Content: View>: View {
+    private let content: Content
+
+    public init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    public var body: some View {
+        content
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(ThresholdTheme.bgCard)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(ThresholdTheme.borderHairline, lineWidth: 1)
+            )
     }
 }
 

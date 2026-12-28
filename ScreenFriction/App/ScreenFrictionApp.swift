@@ -12,7 +12,7 @@ struct ScreenFrictionApp: App {
                     PauseView(session: session, router: router)
                         .id(session.id)
                 } else {
-                    HomeView(router: router)
+                    MainTabView(router: router)
                 }
             }
             .preferredColorScheme(.dark)
