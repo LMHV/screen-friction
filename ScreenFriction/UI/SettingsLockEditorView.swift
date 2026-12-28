@@ -156,7 +156,7 @@ public struct SettingsLockEditorView: View {
             parts.append("Espera: \(delay) (edición por \(lock.unlockWindowMinutes) min)")
         }
         return parts.joined(separator: "\n")
-            + "\nMientras esté bloqueado igual podés agregar apps, grupos y horarios nuevos."
+            + "\nMientras esté bloqueado no podés editar reglas ni restablecer datos; sí podés agregar apps, grupos y horarios nuevos."
     }
 
     private var immediateLockAlertMessage: String {

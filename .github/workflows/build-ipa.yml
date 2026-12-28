@@ -12,8 +12,8 @@ permissions:
 
 jobs:
   build-ipa:
-    runs-on: macos-26-intel
-    timeout-minutes: 15
+    runs-on: macos-26
+    timeout-minutes: 10
 
     steps:
       - name: Checkout repository
@@ -34,31 +34,40 @@ jobs:
 
       - name: Build unsigned Release .app
         run: |
+          GIT_SHA=$(git rev-parse --short HEAD)
+          echo "GIT_SHA=$GIT_SHA" >> "$GITHUB_ENV"
           xcodebuild build \
             -project ScreenFriction.xcodeproj \
             -scheme ScreenFriction \
             -configuration Release \
             -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
             -derivedDataPath build \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            DEBUG_INFORMATION_FORMAT=dwarf \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=""
+            CODE_SIGN_IDENTITY="" \
+            SCREENFRICTION_GIT_SHA="$GIT_SHA"
 
       - name: Package and verify ScreenFriction.ipa
         run: |
           APP_PATH="build/Build/Products/Release-iphoneos/ScreenFriction.app"
           test -d "$APP_PATH"
           plutil -p "$APP_PATH/Info.plist"
-          python3 - "$APP_PATH/Info.plist" <<'PY'
+          python3 - "$APP_PATH/Info.plist" "$GIT_SHA" <<'PY'
           import plistlib, sys
           with open(sys.argv[1], "rb") as f:
               info = plistlib.load(f)
+          expected_sha = sys.argv[2]
           assert info.get("UIDeviceFamily") == [1], f"Unexpected UIDeviceFamily: {info.get('UIDeviceFamily')}"
-          assert info.get("CFBundleShortVersionString") == "2.5.0", f"Unexpected version: {info.get('CFBundleShortVersionString')}"
+          assert info.get("CFBundleShortVersionString") == "2.6.0", f"Unexpected version: {info.get('CFBundleShortVersionString')}"
+          assert info.get("CFBundleVersion") == "9", f"Unexpected build: {info.get('CFBundleVersion')}"
+          assert info.get("ScreenFrictionGitSHA") == expected_sha, f"Unexpected SHA: {info.get('ScreenFrictionGitSHA')} != {expected_sha}"
           assert "UIUserInterfaceStyle" not in info, f"Unexpected forced UIUserInterfaceStyle: {info.get('UIUserInterfaceStyle')}"
           assert info.get("UISupportedInterfaceOrientations") == ["UIInterfaceOrientationPortrait"], f"Unexpected orientations: {info.get('UISupportedInterfaceOrientations')}"
           assert info.get("LSApplicationQueriesSchemes") == ["shortcuts"], f"Unexpected schemes: {info.get('LSApplicationQueriesSchemes')}"
-          print("Info.plist constraints verified:", info["UIDeviceFamily"], info["CFBundleShortVersionString"])
+          print("Info.plist constraints verified:", info["UIDeviceFamily"], info["CFBundleShortVersionString"], info["CFBundleVersion"], info["ScreenFrictionGitSHA"])
           PY
           rm -rf Payload ScreenFriction.ipa
           mkdir -p Payload
@@ -78,57 +87,13 @@ jobs:
 
   unit-tests:
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 10
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install XcodeGen and generate Xcode project
+      - name: Run unit tests natively on macOS (SwiftPM, zero Simulator)
         run: |
-          if ! command -v xcodegen >/dev/null 2>&1; then
-            mkdir -p "$RUNNER_TEMP/xcodegen-pkg" "$RUNNER_TEMP/xcodegen-prefix"
-            if curl -fsSL --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o "$RUNNER_TEMP/xcodegen.zip" \
-              && unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen-pkg" \
-              && "$RUNNER_TEMP/xcodegen-pkg/xcodegen/install.sh" "$RUNNER_TEMP/xcodegen-prefix"; then
-              export PATH="$RUNNER_TEMP/xcodegen-prefix/bin:$PATH"
-            fi
-          fi
-          xcodegen --version || brew install xcodegen
-          xcodegen generate
-
-      - name: Run unit tests on iOS Simulator
-        run: |
-          SIMULATOR_UDID=$(python3 - <<'PY'
-          import json, re, subprocess, sys
-
-          data = json.loads(
-              subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"])
-          )
-          candidates = []
-          for runtime, devices in data.get("devices", {}).items():
-              m = re.search(r"SimRuntime\.iOS-(\d+)-(\d+)", runtime)
-              if not m:
-                  continue
-              version = (int(m.group(1)), int(m.group(2)))
-              if version < (26, 0):
-                  continue
-              for dev in devices:
-                  if dev.get("isAvailable") and dev.get("name", "").startswith("iPhone"):
-                      candidates.append((version, dev["name"], dev["udid"]))
-
-          if not candidates:
-              sys.stderr.write("No available iOS 26+ iPhone simulator found.\n")
-              sys.exit(1)
-
-          candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
-          version, name, udid = candidates[0]
-          sys.stderr.write(f"Selected simulator: {name} (iOS {version[0]}.{version[1]}, {udid})\n")
-          print(udid)
-          PY
-          )
-          xcodebuild test \
-            -project ScreenFriction.xcodeproj \
-            -scheme ScreenFriction \
-            -destination "id=${SIMULATOR_UDID}" \
-            -resultBundlePath build/TestResults.xcresult
+          swift --version
+          swift test

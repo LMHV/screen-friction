@@ -10,6 +10,9 @@ public struct SettingsView: View {
     @State private var notificationDiagnostics = NotificationDiagnostics(authState: .notDetermined)
     @State private var testNotificationFeedback: String?
     @State private var testFeedbackToken = UUID()
+    @State private var hapticDiagnosticFeedback: String?
+    @State private var hapticFeedbackTint: Color = ThresholdTheme.accentSage
+    @State private var hapticFeedbackToken = UUID()
     @State private var previewEpoch = Date()
     @State private var isSettingsVisible = false
     @State private var activeResetAlert: ResetAlert?
@@ -83,6 +86,7 @@ public struct SettingsView: View {
                     }
                 } else {
                     testNotificationFeedback = nil
+                    hapticDiagnosticFeedback = nil
                 }
             }
             .sheet(item: $activeSheet) { sheet in
@@ -138,6 +142,7 @@ public struct SettingsView: View {
             defaultsSection(config: config, canModify: canModify)
             preferencesSection(config: config)
             toolsSection(config: config, canModify: canModify)
+            versionFooter
         }
         .frame(maxWidth: 440)
         .padding(.horizontal, 20)
@@ -463,6 +468,44 @@ public struct SettingsView: View {
                         breathingStylePicker(selectedStyle: config.breathingStyle)
                     }
 
+                    VStack(alignment: .leading, spacing: 8) {
+                        Button("Probar háptico") {
+                            let token = UUID()
+                            hapticFeedbackToken = token
+                            let result = router.runHapticDiagnosticPulse()
+                            if result.coreHapticsSucceeded {
+                                if result.isLowPowerModeEnabled {
+                                    hapticFeedbackTint = ThresholdTheme.accentOchre
+                                    hapticDiagnosticFeedback = "Onda háptica enviada (CoreHaptics). Tenés Ahorro de batería activo: iOS puede atenuar la vibración. Si no sentís nada, revisá Ajustes de iOS → Accesibilidad → Tocar → Vibración."
+                                } else {
+                                    hapticFeedbackTint = ThresholdTheme.accentSage
+                                    hapticDiagnosticFeedback = "Onda háptica enviada (CoreHaptics). Si no la sentís, revisá Ajustes de iOS → Accesibilidad → Tocar → Vibración."
+                                }
+                            } else if !result.supportsCoreHaptics {
+                                hapticFeedbackTint = ThresholdTheme.accentOchre
+                                hapticDiagnosticFeedback = "Este dispositivo no reporta soporte de CoreHaptics (se intentó vibración estándar)."
+                            } else {
+                                hapticFeedbackTint = ThresholdTheme.accentTerracotta
+                                let detail = result.errorSummary ?? "error desconocido"
+                                hapticDiagnosticFeedback = "No se pudo iniciar CoreHaptics (\(detail)). Desactivá Ahorro de batería o revisá Ajustes de iOS → Accesibilidad → Tocar → Vibración."
+                            }
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .seconds(8))
+                                if hapticFeedbackToken == token {
+                                    hapticDiagnosticFeedback = nil
+                                }
+                            }
+                        }
+                        .buttonStyle(OchreGhostButtonStyle(isEnabled: true))
+
+                        if let hapticDiagnosticFeedback {
+                            Text(hapticDiagnosticFeedback)
+                                .font(.system(size: 12))
+                                .foregroundStyle(hapticFeedbackTint)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+
                     Divider()
                         .overlay(ThresholdTheme.borderHairline)
 
@@ -586,6 +629,12 @@ public struct SettingsView: View {
                             Text("Borra métricas, pases y enfriamientos activos. Tus reglas quedan intactas.")
                                 .font(.system(size: 12))
                                 .foregroundStyle(ThresholdTheme.inkSecondary)
+                            if !canModify {
+                                Text("Disponible durante la ventana de edición del Modo estricto.")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(ThresholdTheme.accentOchre)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
 
                         Spacer(minLength: 8)
@@ -822,6 +871,19 @@ public struct SettingsView: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(tint.opacity(0.28), lineWidth: 1)
         )
+    }
+
+    // MARK: - Version Footer
+
+    private var versionFooter: some View {
+        Text(AppBuildInfo.current().displayLabel)
+            .font(.system(size: 12, weight: .medium).monospacedDigit())
+            .foregroundStyle(ThresholdTheme.inkMuted)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 4)
+            .padding(.bottom, 12)
+            .textSelection(.enabled)
     }
 
     // MARK: - Sheet Routing

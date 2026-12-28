@@ -8,9 +8,10 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "2.5.0"
-    CURRENT_PROJECT_VERSION: "8"
+    MARKETING_VERSION: "2.6.0"
+    CURRENT_PROJECT_VERSION: "9"
     TARGETED_DEVICE_FAMILY: "1"
+    SCREENFRICTION_GIT_SHA: ""
 
 targets:
   ScreenFriction:
@@ -33,6 +34,7 @@ targets:
         CFBundleDisplayName: ScreenFriction
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        ScreenFrictionGitSHA: "$(SCREENFRICTION_GIT_SHA)"
         UILaunchScreen:
           UIColorName: LaunchBackground
         UISupportedInterfaceOrientations:
