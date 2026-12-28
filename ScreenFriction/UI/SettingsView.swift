@@ -1,0 +1,564 @@
+import SwiftUI
+import UIKit
+
+public struct SettingsView: View {
+    public let router: FrictionRouter
+
+    @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var activeSheet: ActiveSheet?
+    @State private var notificationStatus: NotificationAuthState = .notDetermined
+    @State private var showResetConfirmAlert: Bool = false
+    @State private var showResetBlockedAlert: Bool = false
+
+    private enum ActiveSheet: Identifiable {
+        case editSettingsLock
+        case editDefaults
+
+        var id: String {
+            switch self {
+            case .editSettingsLock: return "editSettingsLock"
+            case .editDefaults: return "editDefaults"
+            }
+        }
+    }
+
+    public init(router: FrictionRouter = .shared) {
+        self.router = router
+    }
+
+    public var body: some View {
+        let _ = router.configRevision
+        let config = router.currentConfig()
+
+        NavigationStack {
+            ZStack {
+                ThresholdBackdrop()
+
+                ScrollView(showsIndicators: false) {
+                    if config.settingsLock.isEnabled {
+                        TimelineView(.periodic(from: .now, by: 1.0)) { context in
+                            let lockState = SettingsLockEngine.state(
+                                for: config.settingsLock,
+                                at: context.date
+                            )
+                            settingsContent(
+                                config: config,
+                                lockState: lockState,
+                                now: context.date
+                            )
+                        }
+                    } else {
+                        settingsContent(
+                            config: config,
+                            lockState: .disabled,
+                            now: Date()
+                        )
+                    }
+                }
+            }
+            .navigationTitle("Ajustes")
+            .navigationBarTitleDisplayMode(.large)
+            .task {
+                notificationStatus = await router.notificationAuthStatus()
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .active {
+                    Task {
+                        notificationStatus = await router.notificationAuthStatus()
+                    }
+                }
+            }
+            .sheet(item: $activeSheet) { sheet in
+                sheetContent(for: sheet, config: router.currentConfig())
+            }
+            .alert("¿Restablecer datos?", isPresented: $showResetConfirmAlert) {
+                Button("Cancelar", role: .cancel) {}
+                Button("Borrar datos", role: .destructive) {
+                    if !router.resetStoredActivityData() {
+                        showResetBlockedAlert = true
+                    }
+                }
+            } message: {
+                Text("Se borrará todo el historial de métricas y se revocarán los pases activos. Tus apps, grupos, horarios y configuración quedan intactos.")
+            }
+            .alert("Configuración bloqueada", isPresented: $showResetBlockedAlert) {
+                Button("Entendido", role: .cancel) {}
+            } message: {
+                Text("El bloqueo se activó antes de restablecer los datos.")
+            }
+        }
+    }
+
+    // MARK: - Sections
+
+    private func settingsContent(
+        config: ScreenFrictionConfig,
+        lockState: SettingsLockState,
+        now: Date
+    ) -> some View {
+        let canModify = lockState.isModificationAllowed
+        return VStack(spacing: 26) {
+            settingsLockSection(config: config, lockState: lockState, now: now)
+            defaultsSection(config: config, canModify: canModify)
+            preferencesSection(config: config)
+            toolsSection(config: config, canModify: canModify)
+        }
+        .frame(maxWidth: 440)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func settingsLockSection(
+        config: ScreenFrictionConfig,
+        lockState: SettingsLockState,
+        now: Date
+    ) -> some View {
+        let lock = config.settingsLock.normalized()
+
+        return VStack(alignment: .leading, spacing: 12) {
+            ThresholdSectionHeader(
+                "Bloqueo de configuración",
+                actionTitle: lockState.isModificationAllowed ? "Configurar" : nil
+            ) {
+                activeSheet = .editSettingsLock
+            }
+
+            ThresholdCardSurface {
+                switch lockState {
+                case .disabled:
+                    Button {
+                        activeSheet = .editSettingsLock
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "lock.open")
+                                .font(.system(size: 18, weight: .medium))
+                                .foregroundStyle(ThresholdTheme.inkSecondary)
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Modo estricto desactivado")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(ThresholdTheme.inkPrimary)
+                                Text("Bloqueá cambios por ventana semanal o tiempo de espera.")
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(ThresholdTheme.inkSecondary)
+                                    .multilineTextAlignment(.leading)
+                            }
+
+                            Spacer()
+
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(ThresholdTheme.inkMuted)
+                        }
+                    }
+                    .buttonStyle(.plain)
+
+                case let .locked(nextScheduledWindow, pendingUnlockAt):
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(ThresholdTheme.accentTerracotta)
+
+                            Text("Edición bloqueada")
+                                .font(.system(size: 15.5, weight: .semibold))
+                                .foregroundStyle(ThresholdTheme.inkPrimary)
+
+                            Spacer()
+
+                            ThresholdPill("Bloqueado", tint: ThresholdTheme.accentTerracotta)
+                        }
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            if let nextScheduledWindow {
+                                Text("Próxima ventana: \(SettingsLockFormatting.nextWindow(nextScheduledWindow, now: now))")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(ThresholdTheme.inkPrimary)
+                            }
+                            if let pendingUnlockAt {
+                                Text("Disponible en \(SettingsLockFormatting.countdown(pendingUnlockAt.timeIntervalSince(now)))")
+                                    .font(.system(size: 13.5, weight: .semibold).monospacedDigit())
+                                    .foregroundStyle(ThresholdTheme.accentOchre)
+                            } else if lock.supportsCooldown {
+                                Text("Espera configurada: \(SettingsLockFormatting.durationMinutes(lock.cooldownDelayMinutes))")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(ThresholdTheme.inkSecondary)
+                            }
+                        }
+
+                        if lock.supportsCooldown {
+                            if pendingUnlockAt == nil {
+                                Button("Solicitar edición (\(SettingsLockFormatting.durationMinutes(lock.cooldownDelayMinutes)))") {
+                                    Task {
+                                        await router.requestSettingsUnlock()
+                                    }
+                                }
+                                .buttonStyle(OchreGhostButtonStyle(isEnabled: true))
+                            } else {
+                                Button("Cancelar solicitud") {
+                                    router.cancelPendingSettingsUnlock()
+                                }
+                                .buttonStyle(OchreGhostButtonStyle(isEnabled: true))
+                            }
+
+                            if notificationStatus != .authorized {
+                                Text("Activá las notificaciones más abajo si querés aviso cuando termine la espera.")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(ThresholdTheme.inkSecondary)
+                            }
+                        }
+
+                        Text("Podés seguir agregando apps, grupos y horarios nuevos en Reglas.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(ThresholdTheme.inkSecondary)
+                    }
+
+                case .cooldownReady:
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "hourglass.bottomhalf.filled")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(ThresholdTheme.accentOchre)
+
+                            Text("Espera cumplida")
+                                .font(.system(size: 15.5, weight: .semibold))
+                                .foregroundStyle(ThresholdTheme.inkPrimary)
+
+                            Spacer()
+
+                            ThresholdPill("Listo", tint: ThresholdTheme.accentOchre)
+                        }
+
+                        Text("Activá el desbloqueo cuando quieras editar tus reglas existentes.")
+                            .font(.system(size: 13))
+                            .foregroundStyle(ThresholdTheme.inkSecondary)
+
+                        Button("Desbloquear ahora (\(lock.unlockWindowMinutes) min)") {
+                            router.activateCooldownUnlock()
+                        }
+                        .buttonStyle(SagePrimaryButtonStyle())
+
+                        Button {
+                            router.cancelPendingSettingsUnlock()
+                        } label: {
+                            Text("Cancelar solicitud")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(ThresholdTheme.inkSecondary)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                case let .unlocked(reason):
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "lock.open.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(ThresholdTheme.accentSage)
+
+                            Text("Edición habilitada")
+                                .font(.system(size: 15.5, weight: .semibold))
+                                .foregroundStyle(ThresholdTheme.inkPrimary)
+
+                            Spacer()
+
+                            ThresholdPill("Abierto", tint: ThresholdTheme.accentSage)
+                        }
+
+                        switch reason {
+                        case let .scheduledWindow(endsAt):
+                            if let endsAt {
+                                Text("Ventana semanal activa hasta las \(SettingsLockFormatting.timeOfDay(endsAt)) (\(SettingsLockFormatting.countdown(endsAt.timeIntervalSince(now)))).")
+                                    .font(.system(size: 13).monospacedDigit())
+                                    .foregroundStyle(ThresholdTheme.inkSecondary)
+                            } else {
+                                Text("Ventana semanal de 24 horas activa.")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(ThresholdTheme.inkSecondary)
+                            }
+                        case let .cooldownWindow(until):
+                            Text("Desbloqueo temporal · quedan \(SettingsLockFormatting.countdown(until.timeIntervalSince(now)))")
+                                .font(.system(size: 13.5, weight: .medium).monospacedDigit())
+                                .foregroundStyle(ThresholdTheme.accentSage)
+
+                            Button("Bloquear ahora") {
+                                router.lockSettingsNow()
+                            }
+                            .buttonStyle(OchreGhostButtonStyle(isEnabled: true))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func defaultsSection(
+        config: ScreenFrictionConfig,
+        canModify: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ThresholdSectionHeader(
+                "Defaults globales",
+                actionTitle: canModify ? "Editar" : nil
+            ) {
+                activeSheet = .editDefaults
+            }
+
+            ThresholdCardSurface {
+                VStack(alignment: .leading, spacing: 14) {
+                    Button {
+                        guard canModify else { return }
+                        activeSheet = .editDefaults
+                    } label: {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Valores para apps nuevas")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(canModify ? ThresholdTheme.inkPrimary : ThresholdTheme.inkMuted)
+                                Text(ThresholdFormatting.defaultsSummary(for: config.defaults))
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(ThresholdTheme.inkSecondary)
+                                    .multilineTextAlignment(.leading)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                            Image(systemName: canModify ? "chevron.right" : "lock.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(ThresholdTheme.inkMuted)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canModify)
+
+                    Divider()
+                        .overlay(ThresholdTheme.borderHairline)
+
+                    Toggle(isOn: Binding(
+                        get: { config.defaults.autoRegisterUnknownApps },
+                        set: { newVal in
+                            guard canModify else { return }
+                            var updated = config.defaults
+                            updated.autoRegisterUnknownApps = newVal
+                            router.saveDefaults(updated)
+                        }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Auto-registrar apps nuevas")
+                                .font(.system(size: 14.5, weight: .medium))
+                                .foregroundStyle(ThresholdTheme.inkPrimary)
+                            Text("Agrega automáticamente apps nuevas que dispare Atajos usando tus defaults.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(ThresholdTheme.inkSecondary)
+                        }
+                    }
+                    .tint(ThresholdTheme.accentSage)
+                    .disabled(!canModify)
+                    .opacity(canModify ? 1.0 : 0.45)
+                }
+            }
+        }
+    }
+
+    private func preferencesSection(config: ScreenFrictionConfig) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ThresholdSectionHeader("Preferencias")
+
+            ThresholdCardSurface {
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Apariencia")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(ThresholdTheme.inkPrimary)
+
+                        Picker("Apariencia", selection: Binding(
+                            get: { config.appearance },
+                            set: { newAppearance in
+                                router.saveAppearance(newAppearance)
+                            }
+                        )) {
+                            ForEach(AppAppearance.allCases) { option in
+                                Text(option.label).tag(option)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                    }
+
+                    Divider()
+                        .overlay(ThresholdTheme.borderHairline)
+
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Notificaciones locales")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(ThresholdTheme.inkPrimary)
+                            Text("Necesarias para avisos de tiempo y espera cumplida.")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(ThresholdTheme.inkSecondary)
+                        }
+                        Spacer(minLength: 8)
+                        notificationBadge
+                    }
+
+                    if notificationStatus == .notDetermined {
+                        Button("Permitir notificaciones") {
+                            Task {
+                                _ = await router.requestNotificationPermission()
+                                notificationStatus = await router.notificationAuthStatus()
+                            }
+                        }
+                        .buttonStyle(SagePrimaryButtonStyle())
+                    } else if notificationStatus == .denied {
+                        Button("Abrir Ajustes de iOS") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                openURL(url)
+                            }
+                        }
+                        .buttonStyle(OchreGhostButtonStyle(isEnabled: true))
+                    }
+                }
+            }
+        }
+    }
+
+    private func toolsSection(
+        config: ScreenFrictionConfig,
+        canModify: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ThresholdSectionHeader("Herramientas")
+
+            ThresholdCardSurface {
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Probar pantalla de pausa")
+                                .font(.system(size: 14.5, weight: .semibold))
+                                .foregroundStyle(ThresholdTheme.inkPrimary)
+                            Text("Simulá la pausa sin consumir cupos ni otorgar pases.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(ThresholdTheme.inkSecondary)
+                        }
+
+                        previewPauseControl(apps: config.apps)
+                    }
+
+                    Divider()
+                        .overlay(ThresholdTheme.borderHairline)
+
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Restablecer datos")
+                                .font(.system(size: 14.5, weight: .semibold))
+                                .foregroundStyle(canModify ? ThresholdTheme.inkPrimary : ThresholdTheme.inkMuted)
+                            Text("Borra métricas y pases activos. Tus reglas quedan intactas.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(ThresholdTheme.inkSecondary)
+                        }
+
+                        Spacer(minLength: 8)
+
+                        Button {
+                            guard canModify else { return }
+                            showResetConfirmAlert = true
+                        } label: {
+                            HStack(spacing: 5) {
+                                if !canModify {
+                                    Image(systemName: "lock.fill")
+                                        .font(.system(size: 11, weight: .semibold))
+                                }
+                                Text("Restablecer")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                            .foregroundStyle(canModify ? ThresholdTheme.accentTerracotta : ThresholdTheme.inkMuted)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(
+                                Capsule()
+                                    .fill(
+                                        canModify
+                                            ? ThresholdTheme.accentTerracotta.opacity(0.12)
+                                            : ThresholdTheme.bgCardElevated
+                                    )
+                            )
+                            .overlay(
+                                Capsule()
+                                    .stroke(
+                                        canModify
+                                            ? ThresholdTheme.accentTerracotta.opacity(0.32)
+                                            : ThresholdTheme.borderHairline,
+                                        lineWidth: 1
+                                    )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!canModify)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func previewPauseControl(apps: [AppRule]) -> some View {
+        if apps.count <= 1 {
+            let target = apps.first?.displayName ?? AppNameSanitizer.defaultAppName
+            Button("Probar pausa (\(target))") {
+                _ = router.startPreviewPause(for: target)
+            }
+            .buttonStyle(SagePrimaryButtonStyle())
+        } else {
+            Menu {
+                ForEach(apps) { app in
+                    Button(app.displayName) {
+                        _ = router.startPreviewPause(for: app.displayName)
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Text("Probar pausa")
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .font(.system(size: 15.5, weight: .semibold))
+                .foregroundStyle(ThresholdTheme.accentSageInk)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(ThresholdTheme.accentSage)
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var notificationBadge: some View {
+        switch notificationStatus {
+        case .authorized:
+            ThresholdPill("Activas", tint: ThresholdTheme.accentSage)
+        case .notDetermined:
+            ThresholdPill("Sin permiso", tint: ThresholdTheme.accentOchre)
+        case .denied:
+            ThresholdPill("Bloqueadas", tint: ThresholdTheme.accentTerracotta)
+        }
+    }
+
+    // MARK: - Sheet Routing
+
+    @ViewBuilder
+    private func sheetContent(for sheet: ActiveSheet, config: ScreenFrictionConfig) -> some View {
+        switch sheet {
+        case .editSettingsLock:
+            SettingsLockEditorView(initialLock: config.settingsLock, appearance: config.appearance) { updated in
+                router.saveSettingsLock(updated)
+            }
+        case .editDefaults:
+            GlobalDefaultsEditorView(defaults: config.defaults, appearance: config.appearance) { updated in
+                router.saveDefaults(updated)
+            }
+        }
+    }
+}

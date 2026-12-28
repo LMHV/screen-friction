@@ -143,6 +143,22 @@ public enum ThresholdFormatting {
         return String(format: "%02d:%02d", minutes, remSeconds)
     }
 
+    public static func defaultsSummary(for defaults: GlobalRuleDefaults) -> String {
+        let norm = defaults.normalized()
+        var hold = durationSeconds(norm.baseHoldSeconds)
+        if norm.progressiveStepSeconds > 0 {
+            hold += " (+\(durationSeconds(norm.progressiveStepSeconds)))"
+        }
+        var parts: [String] = [hold, "pase \(norm.passMinutes) min"]
+        if let limit = norm.dailyEntryLimit {
+            parts.append("\(limit)/día")
+        }
+        if norm.overtimeAlertEnabled {
+            parts.append("aviso \(norm.overtimeAlertMinutes) min")
+        }
+        return parts.joined(separator: " · ")
+    }
+
     public static func weekdaySummary(_ weekdays: Set<Int>) -> String {
         if weekdays == ProtectedSchedule.allWeekdays {
             return "Todos los días"
