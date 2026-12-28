@@ -16,7 +16,7 @@ public enum TimeRangeSliderMath: Sendable {
         let clampedFraction = min(1.0, max(0.0, fraction))
         let step = max(1, stepMinutes)
         let maxMinute = min(1439, totalMinutesInDay - step)
-        let raw = clampedFraction * Double(maxMinute)
+        let raw = clampedFraction * Double(totalMinutesInDay)
         let rounded = Int((raw / Double(step)).rounded()) * step
         return min(maxMinute, max(0, rounded))
     }
@@ -294,7 +294,7 @@ public struct TimeRangeSlider: View {
                     } else {
                         let restored = cachedRange.start != cachedRange.end
                             ? cachedRange
-                            : (defaultStartMinute, defaultEndMinute)
+                            : (start: defaultStartMinute, end: defaultEndMinute)
                         startMinute = restored.start
                         endMinute = restored.end
                     }
@@ -439,7 +439,8 @@ public struct TimeRangeSlider: View {
                 // Active segment(s)
                 ForEach(Array(segments.enumerated()), id: \.offset) { _, seg in
                     let segStart = thumbSize / 2 + CGFloat(seg.lowerBound) * usableWidth
-                    let segWidth = max(4, CGFloat(seg.upperBound - seg.lowerBound) * usableWidth)
+                    let maxRemainingWidth = max(0, thumbSize / 2 + usableWidth - segStart)
+                    let segWidth = min(maxRemainingWidth, max(4, CGFloat(seg.upperBound - seg.lowerBound) * usableWidth))
                     Capsule()
                         .fill(fillColor)
                         .frame(width: segWidth, height: 6)
@@ -457,6 +458,7 @@ public struct TimeRangeSlider: View {
                     .zIndex(activeThumb == .end ? 2 : 1)
             }
             .contentShape(Rectangle())
+            .accessibilityHidden(true)
             .gesture(
                 DragGesture(minimumDistance: 6)
                     .onChanged { value in
@@ -464,9 +466,12 @@ public struct TimeRangeSlider: View {
                         if let current = activeThumb {
                             chosen = current
                         } else {
+                            guard abs(value.translation.width) >= abs(value.translation.height) else {
+                                return
+                            }
                             let startDist = abs(value.startLocation.x - startX)
                             let endDist = abs(value.startLocation.x - endX)
-                            if abs(startDist - endDist) < 12 {
+                            if abs(startX - endX) < 28, min(startDist, endDist) < 28 {
                                 // Break close-thumb ties by drag direction
                                 let draggingRight = value.translation.width >= 0
                                 if startX <= endX {

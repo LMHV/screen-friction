@@ -56,7 +56,7 @@ public struct TodayView: View {
                 let scheduleLabel = activeSchedules.count == 1
                     ? "Horario activo · \(activeSchedules[0].name)"
                     : "Horarios activos · \(activeSchedules.count)"
-                ThresholdPill(scheduleLabel, tint: ThresholdTheme.accentTerracotta)
+                ThresholdPill(scheduleLabel, tint: ThresholdTheme.accentTerracotta, allowsTruncation: true)
             }
         }
         .padding(.top, 4)

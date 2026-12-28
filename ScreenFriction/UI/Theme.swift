@@ -202,19 +202,24 @@ public struct ThresholdBackdrop: View {
 public struct ThresholdPill: View {
     public let text: String
     public let tint: Color
+    public let allowsTruncation: Bool
 
-    public init(_ text: String, tint: Color = ThresholdTheme.accentSage) {
+    public init(
+        _ text: String,
+        tint: Color = ThresholdTheme.accentSage,
+        allowsTruncation: Bool = false
+    ) {
         self.text = text
         self.tint = tint
+        self.allowsTruncation = allowsTruncation
     }
 
     public var body: some View {
-        Text(text)
+        pillText
             .font(.system(size: 11, weight: .semibold))
             .tracking(0.6)
             .monospacedDigit()
             .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
             .foregroundStyle(tint)
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
@@ -226,6 +231,18 @@ public struct ThresholdPill: View {
                 Capsule()
                     .stroke(tint.opacity(0.26), lineWidth: 1)
             )
+    }
+
+    @ViewBuilder
+    private var pillText: some View {
+        if allowsTruncation {
+            Text(text)
+                .minimumScaleFactor(0.82)
+                .truncationMode(.tail)
+        } else {
+            Text(text)
+                .fixedSize(horizontal: true, vertical: false)
+        }
     }
 }
 

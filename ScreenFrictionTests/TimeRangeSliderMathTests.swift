@@ -6,8 +6,15 @@ final class TimeRangeSliderMathTests: XCTestCase {
         XCTAssertEqual(TimeRangeSliderMath.minute(forFraction: -0.5, stepMinutes: 15), 0)
         XCTAssertEqual(TimeRangeSliderMath.minute(forFraction: 0.0, stepMinutes: 15), 0)
         XCTAssertEqual(TimeRangeSliderMath.minute(forFraction: 0.5, stepMinutes: 15), 720)
+        XCTAssertEqual(TimeRangeSliderMath.minute(forFraction: 0.75, stepMinutes: 15), 1080)
         XCTAssertEqual(TimeRangeSliderMath.minute(forFraction: 1.0, stepMinutes: 15), 1425)
         XCTAssertEqual(TimeRangeSliderMath.minute(forFraction: 1.5, stepMinutes: 15), 1425)
+
+        // All 96 quarter-hour stops round-trip cleanly with 0 mismatches
+        for minute in stride(from: 0, through: 1425, by: 15) {
+            let frac = TimeRangeSliderMath.fraction(forMinute: minute)
+            XCTAssertEqual(TimeRangeSliderMath.minute(forFraction: frac, stepMinutes: 15), minute)
+        }
     }
 
     func testResolvedDraggedMinuteSkipsCollisionToAvoidAccidentalAllDay() {

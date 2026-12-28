@@ -361,7 +361,7 @@ public final class FrictionRouter {
         if explicitHold != nil || explicitPass != nil {
             let sanitized = AppNameSanitizer.sanitize(rawApp)
             let key = AppNameSanitizer.passKey(for: sanitized)
-            let rule = configStore.rule(for: sanitized)
+            let rule = configStore.rule(for: sanitized)?.normalized()
             let defaults = configStore.load().defaults.normalized()
             isActionLocked = false
             readyHapticSessionID = nil

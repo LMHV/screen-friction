@@ -96,7 +96,7 @@ public struct RulesView: View {
                     }
                 }
             } message: {
-                Text("Se borrarán el historial de métricas y los pases activos. Tus apps, grupos, horarios y configuración quedan intactos.")
+                Text("Se borrará todo el historial de métricas y se revocarán los pases activos. Tus apps, grupos, horarios y configuración quedan intactos.")
             }
             .alert("Configuración bloqueada", isPresented: $showResetBlockedAlert) {
                 Button("Entendido", role: .cancel) {}
@@ -602,7 +602,7 @@ public struct RulesView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             ThresholdSectionHeader(
-                "Herramientas y apariencia",
+                "Herramientas",
                 actionTitle: canModify ? "Editar defaults" : nil
             ) {
                 activeSheet = .editDefaults
@@ -960,6 +960,12 @@ private struct GlobalDefaultsEditorSheet: View {
         _autoRegisterUnknownApps = State(initialValue: norm.autoRegisterUnknownApps)
     }
 
+    private var maxHoldStops: [Int] {
+        let base = min(120, max(1, baseHoldSeconds))
+        let firstMultiple = ((base / 5) + 1) * 5
+        return [base] + Array(stride(from: firstMultiple, through: 600, by: 5))
+    }
+
     var body: some View {
         NavigationStack {
             ZStack {
@@ -983,12 +989,11 @@ private struct GlobalDefaultsEditorSheet: View {
                             in: 0...300,
                             step: 5
                         )
-                        ThresholdSliderRow(
+                        ThresholdStopSliderRow(
                             title: "Tope máximo de pausa",
                             valueText: ThresholdFormatting.durationSeconds(maxHoldSeconds),
                             value: $maxHoldSeconds,
-                            in: baseHoldSeconds...600,
-                            step: 5
+                            stops: maxHoldStops
                         )
                         ThresholdSliderRow(
                             title: "Duración del pase",

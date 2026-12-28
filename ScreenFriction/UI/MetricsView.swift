@@ -78,7 +78,7 @@ public struct MetricsView: View {
                     }
                 }
             } message: {
-                Text("Se borrarán todo el historial de métricas y los pases activos. Tus apps, grupos, horarios y configuración quedan intactos.")
+                Text("Se borrará todo el historial de métricas y se revocarán los pases activos. Tus apps, grupos, horarios y configuración quedan intactos.")
             }
             .alert("Configuración bloqueada", isPresented: $showResetBlockedAlert) {
                 Button("Entendido", role: .cancel) {}

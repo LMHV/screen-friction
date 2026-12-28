@@ -76,6 +76,8 @@ private struct HardBlockedContentView: View {
 
                                 Text(session.appName)
                                     .font(.system(size: 13, weight: .medium))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
                                     .foregroundStyle(ThresholdTheme.inkSecondary)
                             }
 
@@ -207,13 +209,17 @@ private struct PauseCountdownContentView: View {
                             Text(statusLabel)
                                 .font(ThresholdTheme.microLabelFont())
                                 .tracking(1.4)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                                 .foregroundStyle(statusColor)
                         }
 
-                        Spacer()
+                        Spacer(minLength: 8)
 
                         Text(session.appName)
                             .font(.system(size: 13, weight: .medium))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                             .foregroundStyle(ThresholdTheme.inkSecondary)
                     }
                     .padding(.bottom, contextPills.isEmpty ? 24 : 14)

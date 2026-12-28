@@ -528,9 +528,13 @@ final class FrictionRouterTests: XCTestCase {
         let h = Self.makeHarness()
         defer { h.cleanup() }
 
-        // Add a second app and grant passes + record usage + orphaned active session
+        // Add a second app, group, and schedule, and grant passes + record usage + orphaned active session
         let lemon = AppRule(displayName: "Lemon Cash", dailyEntryLimit: 5)
         XCTAssertTrue(h.router.saveApp(lemon))
+        let group = AppGroup(name: "Finanzas", dailyEntryLimit: 8)
+        XCTAssertTrue(h.router.saveGroup(group, memberAppIDs: [lemon.id]))
+        let schedule = ProtectedSchedule(name: "Noche", weekdays: [1, 2, 3, 4, 5, 6, 7], startMinuteOfDay: 23 * 60, endMinuteOfDay: 7 * 60)
+        XCTAssertTrue(h.router.saveSchedule(schedule))
 
         let d1 = h.router.evaluateAndResolve(appName: "Binance")
         _ = h.router.present(decision: d1, isPreview: false)
@@ -567,7 +571,7 @@ final class FrictionRouterTests: XCTestCase {
         XCTAssertNil(h.usageLogStore.activeSession(for: "orphan"))
         XCTAssertTrue(Set(h.alerts.cancelledPassKeys).isSuperset(of: ["binance", "lemon-cash", "orphan"]))
 
-        // 4. Unlock via cooldown -> resetStoredActivityData SUCCEEDS, wipes events + passes, preserves all rules/lock/appearance
+        // 4. Unlock via cooldown -> resetStoredActivityData SUCCEEDS, wipes events + passes + alerts, preserves all rules/groups/schedules/defaults/lock/appearance
         await h.router.requestSettingsUnlock()
         h.clock.advance(by: 3600)
         h.router.activateCooldownUnlock()
@@ -575,15 +579,51 @@ final class FrictionRouterTests: XCTestCase {
 
         h.passStore.grantPass(for: "Binance", minutes: 10, at: h.clock.now())
         let metricsRevBefore = h.router.metricsRevision
+        let passesRevBeforeReset = h.router.passesRevision
+        let cancelsBeforeReset = h.alerts.cancelledPassKeys.count
         XCTAssertTrue(h.router.resetStoredActivityData())
         XCTAssertEqual(h.router.metricsRevision, metricsRevBefore + 1)
+        XCTAssertEqual(h.router.passesRevision, passesRevBeforeReset + 1)
+        XCTAssertGreaterThan(h.alerts.cancelledPassKeys.count, cancelsBeforeReset)
         XCTAssertTrue(h.usageLogStore.allEvents().isEmpty)
         XCTAssertTrue(h.passStore.activePasses(at: h.clock.now()).isEmpty)
 
-        // Rules, settingsLock, and appearance are 100% intact
+        // Rules, groups, schedules, defaults, settingsLock, and appearance are 100% intact
         let preserved = h.configStore.load()
         XCTAssertEqual(preserved.apps.count, 2)
+        XCTAssertEqual(preserved.groups.count, 1)
+        XCTAssertEqual(preserved.schedules.count, 1)
+        XCTAssertEqual(preserved.defaults.baseHoldSeconds, 10)
         XCTAssertEqual(preserved.appearance, .light)
         XCTAssertTrue(preserved.settingsLock.isEnabled)
+    }
+
+    @MainActor
+    func testDeepLinkAndSilentReopenClampLegacy120MinOvertimeAlertTo60Min() async {
+        let h = Self.makeHarness()
+        defer { h.cleanup() }
+
+        // Persist raw legacy config with overtimeAlertMinutes = 120 directly via ConfigStore.save
+        var rawConfig = h.configStore.load()
+        rawConfig.apps[0].overtimeAlertEnabled = true
+        rawConfig.apps[0].overtimeAlertMinutes = 120
+        rawConfig.apps[0].passMinutes = 120
+        h.configStore.save(rawConfig)
+
+        // Deep link with explicit hold clamps overtimeAlertMinutes to 60
+        let url = URL(string: "screenfriction://pause?app=Binance&hold=15")!
+        h.router.handleDeepLink(url)
+        XCTAssertEqual(h.router.activeSession?.overtimeAlertMinutes, 60)
+        XCTAssertEqual(h.router.activeSession?.passMinutes, 60)
+        h.router.clearSession(id: h.router.activeSession!.id)
+
+        // Silent reopen clamps overtime alert scheduling to <= 60 min (3600s)
+        h.passStore.grantPass(for: "Binance", minutes: 60, at: h.clock.now())
+        h.usageLogStore.startActiveSession(passKey: "binance", eventID: UUID(), at: h.clock.now())
+        h.clock.advance(by: 600) // 10 min elapsed
+        h.router.handleAppClosed(appName: "Binance")
+        h.clock.advance(by: 30)
+        await h.router.handleSilentAppOpen(appName: "Binance")
+        XCTAssertEqual(h.alerts.scheduled.last?.afterSeconds, 3000) // 60m - 10m = 50m = 3000s (not 110m!)
     }
 }
