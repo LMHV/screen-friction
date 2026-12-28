@@ -1,0 +1,166 @@
+import SwiftUI
+
+public struct GroupEditorView: View {
+    private let existingGroup: AppGroup?
+    private let availableApps: [AppRule]
+    private let onSave: (AppGroup, Set<UUID>) -> Void
+    private let onDelete: ((UUID) -> Void)?
+
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var name: String
+    @State private var isEnabled: Bool
+    @State private var dailyEntryLimit: Int
+    @State private var isEmergencyOnCap: Bool
+    @State private var emergencyHoldSeconds: Int
+    @State private var shareProgressiveFriction: Bool
+    @State private var selectedAppIDs: Set<UUID>
+
+    public init(
+        existingGroup: AppGroup?,
+        availableApps: [AppRule],
+        onSave: @escaping (AppGroup, Set<UUID>) -> Void,
+        onDelete: ((UUID) -> Void)? = nil
+    ) {
+        self.existingGroup = existingGroup
+        self.availableApps = availableApps
+        self.onSave = onSave
+        self.onDelete = onDelete
+
+        let cap = existingGroup?.capBehavior ?? .hardBlock
+        let isEmergency: Bool
+        let emergencySec: Int
+        switch cap {
+        case .hardBlock:
+            isEmergency = false
+            emergencySec = CapBehavior.defaultEmergencySeconds
+        case let .emergencyHold(seconds):
+            isEmergency = true
+            emergencySec = seconds
+        }
+
+        let initialMembers: Set<UUID> = existingGroup.map { group in
+            Set(availableApps.filter { $0.groupID == group.id }.map(\.id))
+        } ?? []
+
+        _name = State(initialValue: existingGroup?.name ?? "")
+        _isEnabled = State(initialValue: existingGroup?.isEnabled ?? true)
+        _dailyEntryLimit = State(initialValue: existingGroup?.dailyEntryLimit ?? 5)
+        _isEmergencyOnCap = State(initialValue: isEmergency)
+        _emergencyHoldSeconds = State(initialValue: emergencySec)
+        _shareProgressiveFriction = State(initialValue: existingGroup?.shareProgressiveFriction ?? false)
+        _selectedAppIDs = State(initialValue: initialMembers)
+    }
+
+    private var canSave: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    public var body: some View {
+        NavigationStack {
+            ZStack {
+                ThresholdTheme.bgCanvas.ignoresSafeArea()
+
+                Form {
+                    Section("Grupo") {
+                        TextField("Nombre (ej. Redes)", text: $name)
+                            .textInputAutocapitalization(.words)
+                        Toggle("Grupo activo", isOn: $isEnabled)
+                            .tint(ThresholdTheme.accentSage)
+                    }
+                    .listRowBackground(ThresholdTheme.bgCard)
+
+                    Section("Cupo diario compartido") {
+                        Stepper("Máximo del grupo: \(dailyEntryLimit) ingresos", value: $dailyEntryLimit, in: 1...99)
+
+                        Picker("Al agotar el cupo", selection: $isEmergencyOnCap) {
+                            Text("Bloqueo total hasta mañana").tag(false)
+                            Text("Pase de emergencia").tag(true)
+                        }
+
+                        if isEmergencyOnCap {
+                            Stepper("Espera de emergencia: \(emergencyHoldSeconds) s", value: $emergencyHoldSeconds, in: 10...180, step: 5)
+                        }
+
+                        Toggle("Compartir escalada de fricción", isOn: $shareProgressiveFriction)
+                            .tint(ThresholdTheme.accentSage)
+                    }
+                    .listRowBackground(ThresholdTheme.bgCard)
+
+                    Section("Apps en este grupo") {
+                        if availableApps.isEmpty {
+                            Text("Agregá primero apps en la pestaña Reglas.")
+                                .foregroundStyle(ThresholdTheme.inkSecondary)
+                        } else {
+                            ForEach(availableApps) { app in
+                                Button {
+                                    if selectedAppIDs.contains(app.id) {
+                                        selectedAppIDs.remove(app.id)
+                                    } else {
+                                        selectedAppIDs.insert(app.id)
+                                    }
+                                } label: {
+                                    HStack {
+                                        Text(app.displayName)
+                                            .foregroundStyle(ThresholdTheme.inkPrimary)
+                                        Spacer()
+                                        Image(systemName: selectedAppIDs.contains(app.id) ? "checkmark.circle.fill" : "circle")
+                                            .foregroundStyle(
+                                                selectedAppIDs.contains(app.id)
+                                                    ? ThresholdTheme.accentSage
+                                                    : ThresholdTheme.inkMuted
+                                            )
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .listRowBackground(ThresholdTheme.bgCard)
+
+                    if let existingGroup, let onDelete {
+                        Section {
+                            Button(role: .destructive) {
+                                onDelete(existingGroup.id)
+                                dismiss()
+                            } label: {
+                                Text("Eliminar grupo")
+                                    .frame(maxWidth: .infinity, alignment: .center)
+                            }
+                        }
+                        .listRowBackground(ThresholdTheme.bgCard)
+                    }
+                }
+                .scrollContentBackground(.hidden)
+            }
+            .navigationTitle(existingGroup == nil ? "Nuevo grupo" : existingGroup!.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancelar") { dismiss() }
+                        .foregroundStyle(ThresholdTheme.inkSecondary)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Guardar") {
+                        let cap: CapBehavior = isEmergencyOnCap
+                            ? .emergencyHold(seconds: emergencyHoldSeconds)
+                            : .hardBlock
+                        let saved = AppGroup(
+                            id: existingGroup?.id ?? UUID(),
+                            name: name,
+                            isEnabled: isEnabled,
+                            dailyEntryLimit: dailyEntryLimit,
+                            capBehavior: cap,
+                            shareProgressiveFriction: shareProgressiveFriction
+                        ).normalized()
+                        onSave(saved, selectedAppIDs)
+                        dismiss()
+                    }
+                    .disabled(!canSave)
+                    .foregroundStyle(canSave ? ThresholdTheme.accentSage : ThresholdTheme.inkMuted)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+}
