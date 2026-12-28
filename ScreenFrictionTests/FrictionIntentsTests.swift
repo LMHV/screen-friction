@@ -13,44 +13,70 @@ final class FrictionIntentsTests: XCTestCase {
             OpenFrictionScreenIntent.supportedModes,
             .foreground(.immediate)
         )
+        XCTAssertEqual(EndAppSessionIntent.supportedModes, .background)
     }
 
-    func testHasActivePassIntentReflectsPassStoreState() async throws {
+    @MainActor
+    func testHasActivePassIntentRespectsActivePassAndDisabledRule() async throws {
         let testAppName = "TestApp-\(UUID().uuidString.prefix(8))"
-        defer { PassStore.shared.revokePass(for: testAppName) }
+        defer {
+            PassStore.shared.revokePass(for: testAppName)
+            if let rule = ConfigStore.shared.rule(for: testAppName) {
+                ConfigStore.shared.deleteApp(id: rule.id)
+            }
+        }
 
-        var intent = HasActivePassIntent()
+        let intent = HasActivePassIntent()
         intent.appName = testAppName
 
         let before = try await intent.perform()
         XCTAssertEqual(before.value, false)
 
         PassStore.shared.grantPass(for: testAppName, minutes: 5)
+        let withPass = try await intent.perform()
+        XCTAssertEqual(withPass.value, true)
 
-        let after = try await intent.perform()
-        XCTAssertEqual(after.value, true)
+        // Revoke pass, disable rule -> should return true (.allowSilently)
+        PassStore.shared.revokePass(for: testAppName)
+        let disabledRule = AppRule(displayName: testAppName, isEnabled: false)
+        ConfigStore.shared.upsertApp(disabledRule)
+
+        let whenDisabled = try await intent.perform()
+        XCTAssertEqual(whenDisabled.value, true)
     }
 
     @MainActor
-    func testOpenFrictionScreenIntentConfiguresLivePauseSession() async throws {
+    func testOpenFrictionScreenIntentEvaluatesInAppPolicy() async throws {
         let testAppName = "TestApp-\(UUID().uuidString.prefix(8))"
+        let customRule = AppRule(
+            displayName: testAppName,
+            isEnabled: true,
+            baseHoldSeconds: 25,
+            progressiveStepSeconds: 5,
+            maxHoldSeconds: 60,
+            passMinutes: 7,
+            dailyEntryLimit: 3,
+            capBehavior: .hardBlock,
+            overtimeAlertEnabled: true,
+            overtimeAlertMinutes: 7
+        )
+        ConfigStore.shared.upsertApp(customRule)
         defer {
             PassStore.shared.revokePass(for: testAppName)
+            ConfigStore.shared.deleteApp(id: customRule.id)
             FrictionRouter.shared.handleSceneBackground()
         }
 
-        var intent = OpenFrictionScreenIntent()
+        let intent = OpenFrictionScreenIntent()
         intent.appName = "  \(testAppName)!! "
-        intent.holdSeconds = 0
-        intent.passMinutes = 999
 
         _ = try await intent.perform()
 
         let session = FrictionRouter.shared.activeSession
         XCTAssertNotNil(session)
         XCTAssertEqual(session?.appName, testAppName)
-        XCTAssertEqual(session?.holdSeconds, 1)
-        XCTAssertEqual(session?.passMinutes, 120)
+        XCTAssertEqual(session?.holdSeconds, 25)
+        XCTAssertEqual(session?.passMinutes, 7)
         XCTAssertEqual(session?.isPreview, false)
     }
 
@@ -59,16 +85,17 @@ final class FrictionIntentsTests: XCTestCase {
         let testAppName = "TestApp-\(UUID().uuidString.prefix(8))"
         defer {
             PassStore.shared.revokePass(for: testAppName)
+            if let rule = ConfigStore.shared.rule(for: testAppName) {
+                ConfigStore.shared.deleteApp(id: rule.id)
+            }
             FrictionRouter.shared.handleSceneBackground()
         }
 
         FrictionRouter.shared.handleSceneBackground()
         PassStore.shared.grantPass(for: testAppName, minutes: 5)
 
-        var intent = CheckFrictionIntent()
+        let intent = CheckFrictionIntent()
         intent.appName = testAppName
-        intent.holdSeconds = 10
-        intent.passMinutes = 5
 
         _ = try await intent.perform()
 
@@ -76,10 +103,14 @@ final class FrictionIntentsTests: XCTestCase {
     }
 
     @MainActor
-    func testCheckFrictionIntentClearsSessionWhenForegroundContinuationFails() async throws {
+    func testCheckFrictionIntentClearsSessionWithoutLoggingWhenForegroundContinuationFails() async throws {
         let testAppName = "TestApp-\(UUID().uuidString.prefix(8))"
+        let eventsBefore = UsageLogStore.shared.allEvents().count
         defer {
             PassStore.shared.revokePass(for: testAppName)
+            if let rule = ConfigStore.shared.rule(for: testAppName) {
+                ConfigStore.shared.deleteApp(id: rule.id)
+            }
             FrictionRouter.shared.handleSceneBackground()
         }
 
@@ -88,12 +119,27 @@ final class FrictionIntentsTests: XCTestCase {
 
         let intent = CheckFrictionIntent()
         intent.appName = testAppName
-        intent.holdSeconds = 10
-        intent.passMinutes = 5
 
         _ = try await intent.perform()
 
-        // Outside a real Shortcuts host, continueInForeground throws and the catch path must clear activeSession.
         XCTAssertNil(FrictionRouter.shared.activeSession)
+        XCTAssertEqual(UsageLogStore.shared.allEvents().count, eventsBefore)
+    }
+
+    @MainActor
+    func testEndAppSessionIntentKeepsActivePassAlive() async throws {
+        let testAppName = "TestApp-\(UUID().uuidString.prefix(8))"
+        defer {
+            PassStore.shared.revokePass(for: testAppName)
+            UsageLogStore.shared.clearActiveSession(passKey: AppNameSanitizer.passKey(for: testAppName))
+        }
+
+        PassStore.shared.grantPass(for: testAppName, minutes: 5)
+
+        let intent = EndAppSessionIntent()
+        intent.appName = testAppName
+        _ = try await intent.perform()
+
+        XCTAssertTrue(PassStore.shared.hasActivePass(for: testAppName))
     }
 }

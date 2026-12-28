@@ -4,45 +4,36 @@ import Foundation
 public struct CheckFrictionIntent: AppIntent {
     public nonisolated static let title: LocalizedStringResource = "Check Friction"
     public nonisolated static let description = IntentDescription(
-        "Checks for an active temporary pass in the background and opens the pause screen only when needed."
+        "Evaluates your ScreenFriction rules, groups, schedules, and active pass in the background and opens the pause or block screen only when needed."
     )
     public nonisolated static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
 
     @Parameter(title: "App Name", default: "Binance")
     public var appName: String
 
-    @Parameter(title: "Hold Seconds", default: 10)
-    public var holdSeconds: Int
-
-    @Parameter(title: "Pass Minutes", default: 5)
-    public var passMinutes: Int
-
     public nonisolated static var parameterSummary: some ParameterSummary {
-        Summary("Check friction for \(\.$appName)") {
-            \.$holdSeconds
-            \.$passMinutes
-        }
+        Summary("Check friction for \(\.$appName)")
     }
 
     public init() {}
 
     @MainActor
     public func perform() async throws -> some IntentResult {
-        if PassStore.shared.hasActivePass(for: appName) {
+        let decision = FrictionRouter.shared.evaluateAndResolve(appName: appName, autoRegister: true)
+
+        if case .allowSilently = decision {
+            await FrictionRouter.shared.handleSilentAppOpen(appName: appName)
             return .result()
         }
 
-        let session = FrictionRouter.shared.startPause(
-            appName: appName,
-            holdSeconds: holdSeconds,
-            passMinutes: passMinutes,
-            isPreview: false
-        )
+        guard let session = FrictionRouter.shared.present(decision: decision, isPreview: false) else {
+            return .result()
+        }
 
         do {
             try await continueInForeground(alwaysConfirm: false)
         } catch {
-            // Clear the pending session so tapping the app icon later opens HomeView instead of a stale pause.
+            // Clear pending session without logging an event if iOS declines foreground transition.
             FrictionRouter.shared.clearSession(id: session.id)
         }
 
@@ -53,7 +44,7 @@ public struct CheckFrictionIntent: AppIntent {
 public struct HasActivePassIntent: AppIntent {
     public nonisolated static let title: LocalizedStringResource = "Has Active Pass"
     public nonisolated static let description = IntentDescription(
-        "Returns true if a temporary pass is currently active for the given app."
+        "Returns true if the app can open silently (active temporary pass or protection disabled)."
     )
     public nonisolated static let supportedModes: IntentModes = .background
 
@@ -66,45 +57,60 @@ public struct HasActivePassIntent: AppIntent {
 
     public init() {}
 
+    @MainActor
     public func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
-        let isActive = PassStore.shared.hasActivePass(for: appName)
-        return .result(value: isActive)
+        let decision = FrictionRouter.shared.evaluateAndResolve(appName: appName, autoRegister: true)
+        if case .allowSilently = decision {
+            await FrictionRouter.shared.handleSilentAppOpen(appName: appName)
+            return .result(value: true)
+        }
+        return .result(value: false)
     }
 }
 
 public struct OpenFrictionScreenIntent: AppIntent {
     public nonisolated static let title: LocalizedStringResource = "Open Friction Screen"
     public nonisolated static let description = IntentDescription(
-        "Opens the Threshold friction pause screen immediately for the given app."
+        "Opens the Threshold friction pause or block screen immediately using your in-app rules."
     )
     public nonisolated static let supportedModes: IntentModes = .foreground(.immediate)
 
     @Parameter(title: "App Name", default: "Binance")
     public var appName: String
 
-    @Parameter(title: "Hold Seconds", default: 10)
-    public var holdSeconds: Int
-
-    @Parameter(title: "Pass Minutes", default: 5)
-    public var passMinutes: Int
-
     public nonisolated static var parameterSummary: some ParameterSummary {
-        Summary("Open friction screen for \(\.$appName)") {
-            \.$holdSeconds
-            \.$passMinutes
-        }
+        Summary("Open friction screen for \(\.$appName)")
     }
 
     public init() {}
 
     @MainActor
     public func perform() async throws -> some IntentResult {
-        FrictionRouter.shared.startPause(
-            appName: appName,
-            holdSeconds: holdSeconds,
-            passMinutes: passMinutes,
-            isPreview: false
-        )
+        let decision = FrictionRouter.shared.evaluateAndResolve(appName: appName, autoRegister: true)
+        _ = FrictionRouter.shared.present(decision: decision, isPreview: false)
+        return .result()
+    }
+}
+
+public struct EndAppSessionIntent: AppIntent {
+    public nonisolated static let title: LocalizedStringResource = "End App Session"
+    public nonisolated static let description = IntentDescription(
+        "Cancels pending overtime alerts and records elapsed session duration when leaving a protected app, while keeping any active pass alive."
+    )
+    public nonisolated static let supportedModes: IntentModes = .background
+
+    @Parameter(title: "App Name", default: "Binance")
+    public var appName: String
+
+    public nonisolated static var parameterSummary: some ParameterSummary {
+        Summary("End session for \(\.$appName)")
+    }
+
+    public init() {}
+
+    @MainActor
+    public func perform() async throws -> some IntentResult {
+        FrictionRouter.shared.handleAppClosed(appName: appName)
         return .result()
     }
 }
@@ -119,6 +125,14 @@ public struct ScreenFrictionShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Check Friction",
             systemImageName: "hourglass"
+        )
+        AppShortcut(
+            intent: EndAppSessionIntent(),
+            phrases: [
+                "End app session in \(.applicationName)",
+            ],
+            shortTitle: "End App Session",
+            systemImageName: "stop.circle"
         )
     }
 }
