@@ -7,6 +7,9 @@ struct ScreenFrictionApp: App {
 
     var body: some Scene {
         WindowGroup {
+            let _ = router.configRevision
+            let appearance = router.currentConfig().appearance
+
             Group {
                 if let session = router.activeSession {
                     PauseView(session: session, router: router)
@@ -15,7 +18,7 @@ struct ScreenFrictionApp: App {
                     MainTabView(router: router)
                 }
             }
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(appearance.colorScheme)
             .statusBarHidden(false)
             .onOpenURL { url in
                 router.handleDeepLink(url)

@@ -1,29 +1,98 @@
 import SwiftUI
+import UIKit
+
+public extension AppAppearance {
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
 
 public enum ThresholdTheme {
+    private static func adaptive(
+        light: (CGFloat, CGFloat, CGFloat, CGFloat),
+        dark: (CGFloat, CGFloat, CGFloat, CGFloat)
+    ) -> Color {
+        Color(uiColor: UIColor { traits in
+            let c = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: c.0 / 255.0, green: c.1 / 255.0, blue: c.2 / 255.0, alpha: c.3)
+        })
+    }
+
     // Surfaces & Borders
-    public static let bgCanvas = Color(red: 17 / 255, green: 18 / 255, blue: 14 / 255)
-    public static let bgCard = Color(red: 28 / 255, green: 30 / 255, blue: 25 / 255)
-    public static let bgCardElevated = Color(red: 34 / 255, green: 37 / 255, blue: 31 / 255)
-    public static let borderHairline = Color(red: 234 / 255, green: 232 / 255, blue: 223 / 255, opacity: 0.08)
-    public static let borderPerforation = Color(red: 234 / 255, green: 232 / 255, blue: 223 / 255, opacity: 0.14)
+    public static let bgCanvas = adaptive(
+        light: (245, 243, 236, 1.0),
+        dark: (17, 18, 14, 1.0)
+    )
+    public static let bgCard = adaptive(
+        light: (255, 255, 255, 1.0),
+        dark: (28, 30, 25, 1.0)
+    )
+    public static let bgCardElevated = adaptive(
+        light: (236, 233, 223, 1.0),
+        dark: (34, 37, 31, 1.0)
+    )
+    public static let borderHairline = adaptive(
+        light: (26, 28, 22, 0.10),
+        dark: (234, 232, 223, 0.08)
+    )
+    public static let borderPerforation = adaptive(
+        light: (26, 28, 22, 0.18),
+        dark: (234, 232, 223, 0.14)
+    )
 
     // Ink
-    public static let inkPrimary = Color(red: 234 / 255, green: 232 / 255, blue: 223 / 255)
-    public static let inkSecondary = Color(red: 141 / 255, green: 142 / 255, blue: 132 / 255)
-    public static let inkMuted = Color(red: 109 / 255, green: 111 / 255, blue: 101 / 255)
+    public static let inkPrimary = adaptive(
+        light: (26, 28, 22, 1.0),
+        dark: (234, 232, 223, 1.0)
+    )
+    public static let inkSecondary = adaptive(
+        light: (85, 88, 77, 1.0),
+        dark: (141, 142, 132, 1.0)
+    )
+    public static let inkMuted = adaptive(
+        light: (102, 105, 93, 1.0),
+        dark: (109, 111, 101, 1.0)
+    )
 
-    // Accents
-    public static let accentSage = Color(red: 156 / 255, green: 175 / 255, blue: 136 / 255)
-    public static let accentSageBright = Color(red: 180 / 255, green: 198 / 255, blue: 160 / 255)
-    public static let accentSageInk = Color(red: 20 / 255, green: 22 / 255, blue: 18 / 255)
-    public static let accentTerracotta = Color(red: 200 / 255, green: 125 / 255, blue: 102 / 255)
-    public static let accentOchre = Color(red: 201 / 255, green: 167 / 255, blue: 98 / 255)
+    // Accents (WCAG-verified for both Light and Dark)
+    public static let accentSage = adaptive(
+        light: (78, 103, 61, 1.0),
+        dark: (156, 175, 136, 1.0)
+    )
+    public static let accentSageBright = adaptive(
+        light: (63, 85, 48, 1.0),
+        dark: (180, 198, 160, 1.0)
+    )
+    public static let accentSageInk = adaptive(
+        light: (247, 246, 241, 1.0),
+        dark: (20, 22, 18, 1.0)
+    )
+    public static let accentTerracotta = adaptive(
+        light: (158, 71, 47, 1.0),
+        dark: (200, 125, 102, 1.0)
+    )
+    public static let accentOchre = adaptive(
+        light: (126, 92, 23, 1.0),
+        dark: (201, 167, 98, 1.0)
+    )
 
     // Emblem Tones
-    public static let emblemWashTop = Color(red: 177 / 255, green: 194 / 255, blue: 157 / 255, opacity: 0.92)
-    public static let emblemWashBottom = Color(red: 135 / 255, green: 153 / 255, blue: 118 / 255, opacity: 0.34)
-    public static let emblemLine = Color(red: 188 / 255, green: 202 / 255, blue: 168 / 255)
+    public static let emblemWashTop = adaptive(
+        light: (78, 103, 61, 0.88),
+        dark: (177, 194, 157, 0.92)
+    )
+    public static let emblemWashBottom = adaptive(
+        light: (98, 124, 78, 0.28),
+        dark: (135, 153, 118, 0.34)
+    )
+    public static let emblemLine = adaptive(
+        light: (74, 98, 57, 1.0),
+        dark: (188, 202, 168, 1.0)
+    )
 
     // Typography
     public static func countdownFont() -> Font {
@@ -49,6 +118,29 @@ public enum ThresholdFormatting {
         let h = clamped / 60
         let m = clamped % 60
         return String(format: "%02d:%02d", h, m)
+    }
+
+    public static func durationSeconds(_ seconds: Int) -> String {
+        let clamped = max(0, seconds)
+        if clamped < 60 {
+            return "\(clamped) s"
+        }
+        let minutes = clamped / 60
+        let remSeconds = clamped % 60
+        if remSeconds == 0 {
+            return "\(minutes) min"
+        }
+        return "\(minutes) min \(remSeconds) s"
+    }
+
+    public static func countdownDisplay(seconds: Int) -> String {
+        let clamped = max(0, seconds)
+        if clamped < 60 {
+            return String(format: "%02d", clamped)
+        }
+        let minutes = clamped / 60
+        let remSeconds = clamped % 60
+        return String(format: "%02d:%02d", minutes, remSeconds)
     }
 
     public static func weekdaySummary(_ weekdays: Set<Int>) -> String {
@@ -86,6 +178,8 @@ public enum ThresholdFormatting {
 }
 
 public struct ThresholdBackdrop: View {
+    @Environment(\.colorScheme) private var colorScheme
+
     public init() {}
 
     public var body: some View {
@@ -93,7 +187,7 @@ public struct ThresholdBackdrop: View {
             ThresholdTheme.bgCanvas
             RadialGradient(
                 colors: [
-                    ThresholdTheme.accentSage.opacity(0.09),
+                    ThresholdTheme.accentSage.opacity(colorScheme == .dark ? 0.09 : 0.11),
                     .clear,
                 ],
                 center: UnitPoint(x: 0.5, y: 0.12),
@@ -117,7 +211,10 @@ public struct ThresholdPill: View {
     public var body: some View {
         Text(text)
             .font(.system(size: 11, weight: .semibold))
-            .tracking(0.8)
+            .tracking(0.6)
+            .monospacedDigit()
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .foregroundStyle(tint)
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
@@ -144,7 +241,7 @@ public struct ThresholdSectionHeader: View {
     }
 
     public var body: some View {
-        HStack {
+        HStack(spacing: 12) {
             Text(title.uppercased())
                 .font(ThresholdTheme.microLabelFont())
                 .tracking(1.6)
@@ -155,6 +252,8 @@ public struct ThresholdSectionHeader: View {
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
                     .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(ThresholdTheme.accentSage)
             }
         }
@@ -217,7 +316,7 @@ public struct OchreGhostButtonStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(
                         isEnabled
-                            ? ThresholdTheme.accentOchre.opacity(configuration.isPressed ? 0.15 : 0.08)
+                            ? ThresholdTheme.accentOchre.opacity(configuration.isPressed ? 0.16 : 0.09)
                             : .clear
                     )
             )
@@ -233,5 +332,40 @@ public struct OchreGhostButtonStyle: ButtonStyle {
             .scaleEffect(isEnabled && configuration.isPressed ? 0.985 : 1.0)
             .animation(.easeOut(duration: 0.18), value: configuration.isPressed)
             .animation(.easeInOut(duration: 0.3), value: isEnabled)
+    }
+}
+
+public struct TerracottaActionButtonStyle: ButtonStyle {
+    public let isEnabled: Bool
+
+    public init(isEnabled: Bool) {
+        self.isEnabled = isEnabled
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 15.5, weight: .semibold))
+            .foregroundStyle(isEnabled ? ThresholdTheme.accentTerracotta : ThresholdTheme.inkMuted.opacity(0.65))
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .padding(.horizontal, 18)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(
+                        isEnabled
+                            ? ThresholdTheme.accentTerracotta.opacity(configuration.isPressed ? 0.20 : 0.12)
+                            : ThresholdTheme.bgCardElevated.opacity(0.8)
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(
+                        isEnabled
+                            ? ThresholdTheme.accentTerracotta.opacity(configuration.isPressed ? 0.55 : 0.34)
+                            : ThresholdTheme.borderHairline,
+                        lineWidth: 1
+                    )
+            )
+            .scaleEffect(isEnabled && configuration.isPressed ? 0.985 : 1.0)
+            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
     }
 }

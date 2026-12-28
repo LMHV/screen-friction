@@ -4,6 +4,8 @@ public struct TicketCard<TopContent: View, BottomContent: View>: View {
     private let topContent: TopContent
     private let bottomContent: BottomContent
 
+    @Environment(\.colorScheme) private var colorScheme
+
     public init(
         @ViewBuilder top: () -> TopContent,
         @ViewBuilder bottom: () -> BottomContent
@@ -36,7 +38,12 @@ public struct TicketCard<TopContent: View, BottomContent: View>: View {
                 )
         )
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .shadow(color: .black.opacity(0.48), radius: 27, x: 0, y: 20)
+        .shadow(
+            color: .black.opacity(colorScheme == .dark ? 0.48 : 0.10),
+            radius: colorScheme == .dark ? 27 : 18,
+            x: 0,
+            y: colorScheme == .dark ? 20 : 10
+        )
     }
 
     private var perforationDivider: some View {

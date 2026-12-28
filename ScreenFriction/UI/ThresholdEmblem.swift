@@ -5,6 +5,7 @@ public struct ThresholdEmblem: View {
     public let size: CGFloat
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     @State private var expanded = false
 
     public init(isBreathing: Bool, size: CGFloat = 72) {
@@ -32,9 +33,19 @@ public struct ThresholdEmblem: View {
             )
             leftPath.closeSubpath()
 
+            let washTop = colorScheme == .dark
+                ? Color(red: 177 / 255, green: 194 / 255, blue: 157 / 255, opacity: 0.92)
+                : Color(red: 78 / 255, green: 103 / 255, blue: 61 / 255, opacity: 0.88)
+            let washBottom = colorScheme == .dark
+                ? Color(red: 135 / 255, green: 153 / 255, blue: 118 / 255, opacity: 0.34)
+                : Color(red: 98 / 255, green: 124 / 255, blue: 78 / 255, opacity: 0.28)
+            let lineColor = colorScheme == .dark
+                ? Color(red: 188 / 255, green: 202 / 255, blue: 168 / 255)
+                : Color(red: 74 / 255, green: 98 / 255, blue: 57 / 255)
+
             let gradient = Gradient(colors: [
-                ThresholdTheme.emblemWashTop,
-                ThresholdTheme.emblemWashBottom,
+                washTop,
+                washBottom,
             ])
             context.fill(
                 leftPath,
@@ -53,7 +64,7 @@ public struct ThresholdEmblem: View {
                 height: 66.0 * s
             )
             let barPath = Path(roundedRect: barRect, cornerRadius: 2.5 * s)
-            context.fill(barPath, with: .color(ThresholdTheme.emblemLine))
+            context.fill(barPath, with: .color(lineColor))
 
             // Right open arc
             var arcPath = Path()
@@ -66,7 +77,7 @@ public struct ThresholdEmblem: View {
             )
             context.stroke(
                 arcPath,
-                with: .color(ThresholdTheme.emblemLine),
+                with: .color(lineColor),
                 style: StrokeStyle(lineWidth: 4.5 * s, lineCap: .round)
             )
         }
