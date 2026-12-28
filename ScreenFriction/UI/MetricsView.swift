@@ -6,6 +6,8 @@ public struct MetricsView: View {
 
     @State private var period: MetricsPeriod = .week
     @State private var windowOffset: Int = 0
+    @State private var showResetConfirmAlert: Bool = false
+    @State private var showResetBlockedAlert: Bool = false
 
     private struct ChartBarEntry: Identifiable {
         let id: String
@@ -27,6 +29,8 @@ public struct MetricsView: View {
 
     public var body: some View {
         let _ = router.metricsRevision
+        let _ = router.configRevision
+        let config = router.currentConfig()
         let summary = router.metricsSummary(period: period, anchorDate: anchorDate)
 
         NavigationStack {
@@ -48,10 +52,56 @@ public struct MetricsView: View {
             }
             .navigationTitle("Métricas")
             .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    if config.settingsLock.isEnabled {
+                        TimelineView(.periodic(from: .now, by: 1.0)) { context in
+                            let canReset = SettingsLockEngine.state(
+                                for: config.settingsLock,
+                                at: context.date
+                            ).isModificationAllowed
+                            resetToolbarButton(canReset: canReset)
+                        }
+                    } else {
+                        resetToolbarButton(canReset: true)
+                    }
+                }
+            }
             .onChange(of: period) { _, _ in
                 windowOffset = 0
             }
+            .alert("¿Restablecer datos?", isPresented: $showResetConfirmAlert) {
+                Button("Cancelar", role: .cancel) {}
+                Button("Borrar datos", role: .destructive) {
+                    if !router.resetStoredActivityData() {
+                        showResetBlockedAlert = true
+                    }
+                }
+            } message: {
+                Text("Se borrarán todo el historial de métricas y los pases activos. Tus apps, grupos, horarios y configuración quedan intactos.")
+            }
+            .alert("Configuración bloqueada", isPresented: $showResetBlockedAlert) {
+                Button("Entendido", role: .cancel) {}
+            } message: {
+                Text("El bloqueo se activó antes de restablecer los datos.")
+            }
         }
+    }
+
+    private func resetToolbarButton(canReset: Bool) -> some View {
+        Button {
+            guard canReset else { return }
+            showResetConfirmAlert = true
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: canReset ? "arrow.counterclockwise" : "lock.fill")
+                    .font(.system(size: 12.5, weight: .semibold))
+                Text("Restablecer")
+                    .font(.system(size: 13.5, weight: .medium))
+            }
+            .foregroundStyle(canReset ? ThresholdTheme.accentTerracotta : ThresholdTheme.inkMuted)
+        }
+        .disabled(!canReset)
     }
 
     private func periodHeader(summary: MetricsSummary) -> some View {
@@ -153,13 +203,17 @@ public struct MetricsView: View {
             Text(value)
                 .font(.system(size: 38, weight: .regular, design: .serif))
                 .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
                 .foregroundStyle(tint)
             Text(label)
                 .font(.system(size: 12.5, weight: .medium))
+                .lineLimit(1)
                 .foregroundStyle(ThresholdTheme.inkSecondary)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 12)
+        .padding(.horizontal, 8)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(ThresholdTheme.bgCardElevated)
@@ -171,9 +225,13 @@ public struct MetricsView: View {
             Text(value)
                 .font(.system(size: 15, weight: .semibold))
                 .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
                 .foregroundStyle(ThresholdTheme.inkPrimary)
             Text(label)
                 .font(.system(size: 11))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
                 .foregroundStyle(ThresholdTheme.inkSecondary)
         }
         .frame(maxWidth: .infinity)

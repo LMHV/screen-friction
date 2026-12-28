@@ -8,6 +8,8 @@ public struct RulesView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var activeSheet: ActiveSheet?
     @State private var notificationStatus: NotificationAuthState = .notDetermined
+    @State private var showResetConfirmAlert: Bool = false
+    @State private var showResetBlockedAlert: Bool = false
 
     private enum ActiveSheet: Identifiable {
         case addApp
@@ -85,6 +87,21 @@ public struct RulesView: View {
             }
             .sheet(item: $activeSheet) { sheet in
                 sheetContent(for: sheet, config: router.currentConfig())
+            }
+            .alert("¿Restablecer datos?", isPresented: $showResetConfirmAlert) {
+                Button("Cancelar", role: .cancel) {}
+                Button("Borrar datos", role: .destructive) {
+                    if !router.resetStoredActivityData() {
+                        showResetBlockedAlert = true
+                    }
+                }
+            } message: {
+                Text("Se borrarán el historial de métricas y los pases activos. Tus apps, grupos, horarios y configuración quedan intactos.")
+            }
+            .alert("Configuración bloqueada", isPresented: $showResetBlockedAlert) {
+                Button("Entendido", role: .cancel) {}
+            } message: {
+                Text("El bloqueo se activó antes de restablecer los datos.")
             }
         }
     }
@@ -399,13 +416,14 @@ public struct RulesView: View {
     }
 
     private func appSubtitle(app: AppRule, groupName: String?) -> String {
-        var parts: [String] = ["\(app.baseHoldSeconds)s"]
-        if app.progressiveStepSeconds > 0 {
-            parts[0] += " (+\(app.progressiveStepSeconds)s)"
+        let norm = app.normalized()
+        var parts: [String] = [ThresholdFormatting.durationSeconds(norm.baseHoldSeconds)]
+        if norm.progressiveStepSeconds > 0 {
+            parts[0] += " (+\(ThresholdFormatting.durationSeconds(norm.progressiveStepSeconds)))"
         }
-        parts.append("pase \(app.passMinutes)m")
-        if app.overtimeAlertEnabled {
-            parts.append("aviso \(app.overtimeAlertMinutes)m")
+        parts.append("pase \(norm.passMinutes)m")
+        if norm.overtimeAlertEnabled {
+            parts.append("aviso \(norm.overtimeAlertMinutes)m")
         }
         if let groupName {
             parts.append(groupName)
@@ -528,7 +546,9 @@ public struct RulesView: View {
                                             )
                                         }
 
-                                        let timeSpan = "\(ThresholdFormatting.minuteOfDay(schedule.startMinuteOfDay)) – \(ThresholdFormatting.minuteOfDay(schedule.endMinuteOfDay))"
+                                        let timeSpan = schedule.startMinuteOfDay == schedule.endMinuteOfDay
+                                            ? "Todo el día (24 h)"
+                                            : "\(ThresholdFormatting.minuteOfDay(schedule.startMinuteOfDay)) – \(ThresholdFormatting.minuteOfDay(schedule.endMinuteOfDay))"
                                         let days = ThresholdFormatting.weekdaySummary(schedule.weekdays)
                                         Text("\(timeSpan) · \(days)")
                                             .font(.system(size: 12.5))
@@ -582,7 +602,7 @@ public struct RulesView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             ThresholdSectionHeader(
-                "Defaults y avisos",
+                "Herramientas y apariencia",
                 actionTitle: canModify ? "Editar defaults" : nil
             ) {
                 activeSheet = .editDefaults
@@ -590,6 +610,27 @@ public struct RulesView: View {
 
             ThresholdCardSurface {
                 VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Apariencia")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(ThresholdTheme.inkPrimary)
+
+                        Picker("Apariencia", selection: Binding(
+                            get: { config.appearance },
+                            set: { newAppearance in
+                                router.saveAppearance(newAppearance)
+                            }
+                        )) {
+                            ForEach(AppAppearance.allCases) { option in
+                                Text(option.label).tag(option)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                    }
+
+                    Divider()
+                        .overlay(ThresholdTheme.borderHairline)
+
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Notificaciones locales")
@@ -644,7 +685,109 @@ public struct RulesView: View {
                     .tint(ThresholdTheme.accentSage)
                     .disabled(!canModify)
                     .opacity(canModify ? 1.0 : 0.45)
+
+                    Divider()
+                        .overlay(ThresholdTheme.borderHairline)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Probar pantalla de pausa")
+                                .font(.system(size: 14.5, weight: .semibold))
+                                .foregroundStyle(ThresholdTheme.inkPrimary)
+                            Text("Simulá la pausa sin consumir cupos ni otorgar pases.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(ThresholdTheme.inkSecondary)
+                        }
+
+                        previewPauseControl(apps: config.apps)
+                    }
+
+                    Divider()
+                        .overlay(ThresholdTheme.borderHairline)
+
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Restablecer datos")
+                                .font(.system(size: 14.5, weight: .semibold))
+                                .foregroundStyle(canModify ? ThresholdTheme.inkPrimary : ThresholdTheme.inkMuted)
+                            Text("Borra métricas y pases activos. Tus reglas quedan intactas.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(ThresholdTheme.inkSecondary)
+                        }
+
+                        Spacer(minLength: 8)
+
+                        Button {
+                            guard canModify else { return }
+                            showResetConfirmAlert = true
+                        } label: {
+                            HStack(spacing: 5) {
+                                if !canModify {
+                                    Image(systemName: "lock.fill")
+                                        .font(.system(size: 11, weight: .semibold))
+                                }
+                                Text("Restablecer")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                            .foregroundStyle(canModify ? ThresholdTheme.accentTerracotta : ThresholdTheme.inkMuted)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(
+                                Capsule()
+                                    .fill(
+                                        canModify
+                                            ? ThresholdTheme.accentTerracotta.opacity(0.12)
+                                            : ThresholdTheme.bgCardElevated
+                                    )
+                            )
+                            .overlay(
+                                Capsule()
+                                    .stroke(
+                                        canModify
+                                            ? ThresholdTheme.accentTerracotta.opacity(0.32)
+                                            : ThresholdTheme.borderHairline,
+                                        lineWidth: 1
+                                    )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!canModify)
+                    }
                 }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func previewPauseControl(apps: [AppRule]) -> some View {
+        if apps.count <= 1 {
+            let target = apps.first?.displayName ?? AppNameSanitizer.defaultAppName
+            Button("Probar pausa (\(target))") {
+                _ = router.startPreviewPause(for: target)
+            }
+            .buttonStyle(SagePrimaryButtonStyle())
+        } else {
+            Menu {
+                ForEach(apps) { app in
+                    Button(app.displayName) {
+                        _ = router.startPreviewPause(for: app.displayName)
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Text("Probar pausa")
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .font(.system(size: 15.5, weight: .semibold))
+                .foregroundStyle(ThresholdTheme.accentSageInk)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(ThresholdTheme.accentSage)
+                )
             }
         }
     }
@@ -666,7 +809,7 @@ public struct RulesView: View {
         case .hardBlock:
             return "Bloqueo"
         case let .strictHold(seconds):
-            return "Pausa \(seconds)s"
+            return "Pausa \(ThresholdFormatting.durationSeconds(seconds))"
         }
     }
 
@@ -682,6 +825,7 @@ public struct RulesView: View {
                 existingPassKeys: Set(config.apps.map(\.passKey)),
                 groups: config.groups,
                 isSettingsLocked: !router.canModifyExistingRules(),
+                appearance: config.appearance,
                 onSave: { router.saveApp($0) }
             )
         case let .editApp(rule):
@@ -690,6 +834,7 @@ public struct RulesView: View {
                 defaults: config.defaults,
                 existingPassKeys: Set(config.apps.map(\.passKey)),
                 groups: config.groups,
+                appearance: config.appearance,
                 onSave: { router.saveApp($0) },
                 onDelete: { router.deleteApp(id: $0) }
             )
@@ -698,6 +843,7 @@ public struct RulesView: View {
                 existingGroup: nil,
                 availableApps: config.apps,
                 isSettingsLocked: !router.canModifyExistingRules(),
+                appearance: config.appearance,
                 onSave: { group, members in
                     if !router.canModifyExistingRules() {
                         let currentApps = router.currentConfig().apps
@@ -716,6 +862,7 @@ public struct RulesView: View {
                 existingGroup: group,
                 availableApps: config.apps,
                 isSettingsLocked: false,
+                appearance: config.appearance,
                 onSave: { updated, members in router.saveGroup(updated, memberAppIDs: members) },
                 onDelete: { router.deleteGroup(id: $0) }
             )
@@ -724,6 +871,7 @@ public struct RulesView: View {
                 existingSchedule: nil,
                 apps: config.apps,
                 groups: config.groups,
+                appearance: config.appearance,
                 onSave: { router.saveSchedule($0) }
             )
         case let .editSchedule(schedule):
@@ -731,15 +879,16 @@ public struct RulesView: View {
                 existingSchedule: schedule,
                 apps: config.apps,
                 groups: config.groups,
+                appearance: config.appearance,
                 onSave: { router.saveSchedule($0) },
                 onDelete: { router.deleteSchedule(id: $0) }
             )
         case .editDefaults:
-            GlobalDefaultsEditorSheet(defaults: config.defaults) { updated in
+            GlobalDefaultsEditorSheet(defaults: config.defaults, appearance: config.appearance) { updated in
                 router.saveDefaults(updated)
             }
         case .editSettingsLock:
-            SettingsLockEditorView(initialLock: config.settingsLock) { updated in
+            SettingsLockEditorView(initialLock: config.settingsLock, appearance: config.appearance) { updated in
                 router.saveSettingsLock(updated)
             }
         }
@@ -761,6 +910,7 @@ private extension View {
 }
 
 private struct GlobalDefaultsEditorSheet: View {
+    private let appearance: AppAppearance
     private let onSave: (GlobalRuleDefaults) -> Bool
 
     @Environment(\.dismiss) private var dismiss
@@ -778,7 +928,12 @@ private struct GlobalDefaultsEditorSheet: View {
     @State private var autoRegisterUnknownApps: Bool
     @State private var showLockedRejectionAlert: Bool = false
 
-    init(defaults: GlobalRuleDefaults, onSave: @escaping (GlobalRuleDefaults) -> Bool) {
+    init(
+        defaults: GlobalRuleDefaults,
+        appearance: AppAppearance = .system,
+        onSave: @escaping (GlobalRuleDefaults) -> Bool
+    ) {
+        self.appearance = appearance
         self.onSave = onSave
         let norm = defaults.normalized()
         let isEmergency: Bool
@@ -812,10 +967,36 @@ private struct GlobalDefaultsEditorSheet: View {
 
                 Form {
                     Section("Pausa por defecto") {
-                        Stepper("Pausa base: \(baseHoldSeconds) s", value: $baseHoldSeconds, in: 1...120)
-                        Stepper("Incremento: +\(progressiveStepSeconds) s", value: $progressiveStepSeconds, in: 0...60, step: 5)
-                        Stepper("Tope máximo: \(maxHoldSeconds) s", value: $maxHoldSeconds, in: baseHoldSeconds...180, step: 5)
-                        Stepper("Duración del pase: \(passMinutes) min", value: $passMinutes, in: 1...120)
+                        ThresholdSliderRow(
+                            title: "Pausa base",
+                            valueText: ThresholdFormatting.durationSeconds(baseHoldSeconds),
+                            value: $baseHoldSeconds,
+                            in: 1...120,
+                            step: 1
+                        )
+                        ThresholdSliderRow(
+                            title: "Incremento por ingreso",
+                            valueText: progressiveStepSeconds == 0
+                                ? "Sin incremento"
+                                : "+\(ThresholdFormatting.durationSeconds(progressiveStepSeconds))",
+                            value: $progressiveStepSeconds,
+                            in: 0...300,
+                            step: 5
+                        )
+                        ThresholdSliderRow(
+                            title: "Tope máximo de pausa",
+                            valueText: ThresholdFormatting.durationSeconds(maxHoldSeconds),
+                            value: $maxHoldSeconds,
+                            in: baseHoldSeconds...600,
+                            step: 5
+                        )
+                        ThresholdSliderRow(
+                            title: "Duración del pase",
+                            valueText: "\(passMinutes) min",
+                            value: $passMinutes,
+                            in: 1...60,
+                            step: 1
+                        )
                     }
                     .listRowBackground(ThresholdTheme.bgCard)
 
@@ -824,13 +1005,25 @@ private struct GlobalDefaultsEditorSheet: View {
                             .tint(ThresholdTheme.accentSage)
 
                         if hasDailyLimit {
-                            Stepper("Máximo diario: \(dailyEntryLimit)", value: $dailyEntryLimit, in: 1...99)
+                            ThresholdSliderRow(
+                                title: "Máximo diario",
+                                valueText: "\(dailyEntryLimit) \(dailyEntryLimit == 1 ? "ingreso" : "ingresos")",
+                                value: $dailyEntryLimit,
+                                in: 1...100,
+                                step: 1
+                            )
                             Picker("Al agotar cupo", selection: $isEmergencyOnCap) {
                                 Text("Bloqueo total").tag(false)
                                 Text("Emergencia").tag(true)
                             }
                             if isEmergencyOnCap {
-                                Stepper("Espera emergencia: \(emergencyHoldSeconds) s", value: $emergencyHoldSeconds, in: 10...180, step: 5)
+                                ThresholdSliderRow(
+                                    title: "Espera de emergencia",
+                                    valueText: ThresholdFormatting.durationSeconds(emergencyHoldSeconds),
+                                    value: $emergencyHoldSeconds,
+                                    in: 10...600,
+                                    step: 5
+                                )
                             }
                         }
                     }
@@ -840,7 +1033,13 @@ private struct GlobalDefaultsEditorSheet: View {
                         Toggle("Aviso tras X minutos", isOn: $overtimeAlertEnabled)
                             .tint(ThresholdTheme.accentSage)
                         if overtimeAlertEnabled {
-                            Stepper("Avisar después de: \(overtimeAlertMinutes) min", value: $overtimeAlertMinutes, in: 1...120)
+                            ThresholdSliderRow(
+                                title: "Avisar después de",
+                                valueText: "\(overtimeAlertMinutes) min",
+                                value: $overtimeAlertMinutes,
+                                in: 1...60,
+                                step: 1
+                            )
                         }
                     }
                     .listRowBackground(ThresholdTheme.bgCard)
@@ -890,6 +1089,6 @@ private struct GlobalDefaultsEditorSheet: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(appearance.colorScheme)
     }
 }

@@ -47,6 +47,8 @@ private struct HardBlockedContentView: View {
                         Text("\(session.appName.uppercased()) · BLOQUEADO")
                             .font(ThresholdTheme.microLabelFont())
                             .tracking(2.0)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
                             .foregroundStyle(ThresholdTheme.inkSecondary)
 
                         if session.isPreview {
@@ -181,6 +183,8 @@ private struct PauseCountdownContentView: View {
                 Text("\(session.appName.uppercased()) · \(headerModeLabel)")
                     .font(ThresholdTheme.microLabelFont())
                     .tracking(2.0)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                     .foregroundStyle(ThresholdTheme.inkSecondary)
 
                 if session.isPreview {
@@ -215,17 +219,28 @@ private struct PauseCountdownContentView: View {
                     .padding(.bottom, contextPills.isEmpty ? 24 : 14)
 
                     if !contextPills.isEmpty {
-                        HStack(spacing: 8) {
-                            ForEach(contextPills, id: \.0) { pill in
-                                ThresholdPill(pill.0, tint: pill.1)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) {
+                                ForEach(contextPills, id: \.0) { pill in
+                                    ThresholdPill(pill.0, tint: pill.1)
+                                }
+                            }
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(contextPills, id: \.0) { pill in
+                                        ThresholdPill(pill.0, tint: pill.1)
+                                    }
+                                }
                             }
                         }
                         .padding(.bottom, 18)
                     }
 
-                    Text(String(format: "%02d", snapshot.remainingSeconds))
+                    Text(ThresholdFormatting.countdownDisplay(seconds: snapshot.remainingSeconds))
                         .font(ThresholdTheme.countdownFont())
                         .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.72)
                         .foregroundStyle(ThresholdTheme.inkPrimary)
                         .padding(.bottom, 18)
 
@@ -317,14 +332,15 @@ private struct PauseCountdownContentView: View {
     }
 
     private var statusLabel: String {
+        let holdLabel = ThresholdFormatting.durationSeconds(session.holdSeconds)
         if session.isEmergency {
             return snapshot.isReady
                 ? "EMERGENCIA · \(session.passMinutes) min"
-                : "EMERGENCIA · \(session.holdSeconds) s"
+                : "EMERGENCIA · \(holdLabel)"
         }
         return snapshot.isReady
             ? "PASS · \(session.passMinutes) min"
-            : "HOLD · \(session.holdSeconds) s"
+            : "HOLD · \(holdLabel)"
     }
 
     private var promptText: String {
@@ -345,6 +361,10 @@ private struct PauseCountdownContentView: View {
             }
             return "Entrar a \(session.appName) (\(session.passMinutes) min) →"
         }
-        return "Esperá \(snapshot.remainingSeconds)s para entrar"
+        if snapshot.remainingSeconds >= 60 {
+            let formatted = ThresholdFormatting.countdownDisplay(seconds: snapshot.remainingSeconds)
+            return "Esperá \(formatted) para entrar"
+        }
+        return "Esperá \(snapshot.remainingSeconds) s para entrar"
     }
 }

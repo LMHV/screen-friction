@@ -25,7 +25,7 @@ public struct TodayView: View {
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 22) {
                         header(activeSchedules: activeSchedules)
-                        passesTicket(passes: passes, now: context.date, apps: config.apps)
+                        passesTicket(passes: passes, now: context.date)
                         todayCountersCard(resisted: today.resisted, entered: today.entered)
 
                         Text("Atajos activa la pausa automáticamente al abrir tus apps protegidas.")
@@ -53,14 +53,16 @@ public struct TodayView: View {
                 .foregroundStyle(ThresholdTheme.inkSecondary)
 
             if !activeSchedules.isEmpty {
-                let names = activeSchedules.map(\.name).joined(separator: " · ")
-                ThresholdPill("Horario activo · \(names)", tint: ThresholdTheme.accentTerracotta)
+                let scheduleLabel = activeSchedules.count == 1
+                    ? "Horario activo · \(activeSchedules[0].name)"
+                    : "Horarios activos · \(activeSchedules.count)"
+                ThresholdPill(scheduleLabel, tint: ThresholdTheme.accentTerracotta)
             }
         }
         .padding(.top, 4)
     }
 
-    private func passesTicket(passes: [ActivePass], now: Date, apps: [AppRule]) -> some View {
+    private func passesTicket(passes: [ActivePass], now: Date) -> some View {
         TicketCard {
             VStack(spacing: 18) {
                 HStack {
@@ -103,39 +105,12 @@ public struct TodayView: View {
                 }
             }
         } bottom: {
-            previewControl(apps: apps)
-        }
-    }
-
-    @ViewBuilder
-    private func previewControl(apps: [AppRule]) -> some View {
-        if apps.count <= 1 {
-            let target = apps.first?.displayName ?? AppNameSanitizer.defaultAppName
-            Button("Probar pausa (\(target))") {
-                _ = router.startPreviewPause(for: target)
+            let revokeLabel = passes.count > 1 ? "Revocar todos (\(passes.count))" : "Revocar todos"
+            Button(revokeLabel) {
+                router.revokeAllPasses()
             }
-            .buttonStyle(SagePrimaryButtonStyle())
-        } else {
-            Menu {
-                ForEach(apps) { app in
-                    Button(app.displayName) {
-                        _ = router.startPreviewPause(for: app.displayName)
-                    }
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Text("Probar pausa")
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 12, weight: .semibold))
-                }
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(ThresholdTheme.accentSageInk)
-                .frame(maxWidth: .infinity, minHeight: 52)
-                .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(ThresholdTheme.accentSage)
-                )
-            }
+            .buttonStyle(TerracottaActionButtonStyle(isEnabled: !passes.isEmpty))
+            .disabled(passes.isEmpty)
         }
     }
 
@@ -175,13 +150,18 @@ public struct TodayView: View {
             Text(value)
                 .font(.system(size: 26, weight: .regular, design: .serif))
                 .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
                 .foregroundStyle(tint)
             Text(label)
                 .font(.system(size: 11.5, weight: .medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
                 .foregroundStyle(ThresholdTheme.inkSecondary)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 10)
+        .padding(.horizontal, 6)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(ThresholdTheme.bgCardElevated)
@@ -193,20 +173,24 @@ public struct TodayView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(pass.displayName)
                     .font(.system(size: 15, weight: .semibold))
+                    .lineLimit(1)
                     .foregroundStyle(ThresholdTheme.inkPrimary)
 
                 Text(formattedRemaining(until: pass.expiresAt, from: now))
                     .font(.system(size: 12.5, weight: .medium))
                     .monospacedDigit()
+                    .lineLimit(1)
                     .foregroundStyle(ThresholdTheme.accentOchre)
             }
 
-            Spacer()
+            Spacer(minLength: 8)
 
             Button("Revocar") {
                 router.revokePass(key: pass.passKey)
             }
             .font(.system(size: 12.5, weight: .semibold))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .foregroundStyle(ThresholdTheme.accentTerracotta)
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
