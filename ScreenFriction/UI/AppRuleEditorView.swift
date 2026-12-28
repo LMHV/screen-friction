@@ -5,6 +5,7 @@ public struct AppRuleEditorView: View {
     private let existingPassKeys: Set<String>
     private let groups: [AppGroup]
     private let isSettingsLocked: Bool
+    private let appearance: AppAppearance
     private let onSave: (AppRule) -> Bool
     private let onDelete: ((UUID) -> Bool)?
 
@@ -34,18 +35,21 @@ public struct AppRuleEditorView: View {
         existingPassKeys: Set<String>,
         groups: [AppGroup],
         isSettingsLocked: Bool = false,
+        appearance: AppAppearance = .system,
         onSave: @escaping (AppRule) -> Bool,
         onDelete: ((UUID) -> Bool)? = nil
     ) {
-        self.existingRule = existingRule
+        let normalizedExisting = existingRule?.normalized()
+        self.existingRule = normalizedExisting
         self.existingPassKeys = existingPassKeys
         self.groups = groups
         self.isSettingsLocked = isSettingsLocked
+        self.appearance = appearance
         self.onSave = onSave
         self.onDelete = onDelete
 
         let normDefaults = defaults.normalized()
-        let sourceCap = existingRule?.capBehavior ?? normDefaults.capBehavior
+        let sourceCap = normalizedExisting?.capBehavior ?? normDefaults.capBehavior
         let emergencySec: Int
         let emergencyMode: Bool
         switch sourceCap {
@@ -57,20 +61,20 @@ public struct AppRuleEditorView: View {
             emergencySec = seconds
         }
 
-        _displayName = State(initialValue: existingRule?.displayName ?? "")
-        _isEnabled = State(initialValue: existingRule?.isEnabled ?? true)
-        _groupID = State(initialValue: existingRule?.groupID)
-        _baseHoldSeconds = State(initialValue: existingRule?.baseHoldSeconds ?? normDefaults.baseHoldSeconds)
-        _progressiveStepSeconds = State(initialValue: existingRule?.progressiveStepSeconds ?? normDefaults.progressiveStepSeconds)
-        _maxHoldSeconds = State(initialValue: existingRule?.maxHoldSeconds ?? normDefaults.maxHoldSeconds)
-        _passMinutes = State(initialValue: existingRule?.passMinutes ?? normDefaults.passMinutes)
-        _hasDailyLimit = State(initialValue: (existingRule?.dailyEntryLimit ?? normDefaults.dailyEntryLimit) != nil)
-        _dailyEntryLimit = State(initialValue: existingRule?.dailyEntryLimit ?? normDefaults.dailyEntryLimit ?? 3)
+        _displayName = State(initialValue: normalizedExisting?.displayName ?? "")
+        _isEnabled = State(initialValue: normalizedExisting?.isEnabled ?? true)
+        _groupID = State(initialValue: normalizedExisting?.groupID)
+        _baseHoldSeconds = State(initialValue: normalizedExisting?.baseHoldSeconds ?? normDefaults.baseHoldSeconds)
+        _progressiveStepSeconds = State(initialValue: normalizedExisting?.progressiveStepSeconds ?? normDefaults.progressiveStepSeconds)
+        _maxHoldSeconds = State(initialValue: normalizedExisting?.maxHoldSeconds ?? normDefaults.maxHoldSeconds)
+        _passMinutes = State(initialValue: normalizedExisting?.passMinutes ?? normDefaults.passMinutes)
+        _hasDailyLimit = State(initialValue: (normalizedExisting?.dailyEntryLimit ?? normDefaults.dailyEntryLimit) != nil)
+        _dailyEntryLimit = State(initialValue: normalizedExisting?.dailyEntryLimit ?? normDefaults.dailyEntryLimit ?? 3)
         _isEmergencyOnCap = State(initialValue: emergencyMode)
         _emergencyHoldSeconds = State(initialValue: emergencySec)
-        _overtimeAlertEnabled = State(initialValue: existingRule?.overtimeAlertEnabled ?? normDefaults.overtimeAlertEnabled)
-        _overtimeAlertMinutes = State(initialValue: existingRule?.overtimeAlertMinutes ?? normDefaults.overtimeAlertMinutes)
-        _launchURLString = State(initialValue: existingRule?.launchURLString ?? "")
+        _overtimeAlertEnabled = State(initialValue: normalizedExisting?.overtimeAlertEnabled ?? normDefaults.overtimeAlertEnabled)
+        _overtimeAlertMinutes = State(initialValue: normalizedExisting?.overtimeAlertMinutes ?? normDefaults.overtimeAlertMinutes)
+        _launchURLString = State(initialValue: normalizedExisting?.launchURLString ?? "")
     }
 
     private var availablePresets: [AppLaunchCatalog.AppPreset] {
@@ -168,10 +172,36 @@ public struct AppRuleEditorView: View {
                     .listRowBackground(ThresholdTheme.bgCard)
 
                     Section("Pausa y fricción progresiva") {
-                        Stepper("Pausa base: \(baseHoldSeconds) s", value: $baseHoldSeconds, in: 1...120)
-                        Stepper("Incremento por ingreso: +\(progressiveStepSeconds) s", value: $progressiveStepSeconds, in: 0...60, step: 5)
-                        Stepper("Tope máximo de pausa: \(maxHoldSeconds) s", value: $maxHoldSeconds, in: baseHoldSeconds...180, step: 5)
-                        Stepper("Duración del pase: \(passMinutes) min", value: $passMinutes, in: 1...120)
+                        ThresholdSliderRow(
+                            title: "Pausa base",
+                            valueText: ThresholdFormatting.durationSeconds(baseHoldSeconds),
+                            value: $baseHoldSeconds,
+                            in: 1...120,
+                            step: 1
+                        )
+                        ThresholdSliderRow(
+                            title: "Incremento por ingreso",
+                            valueText: progressiveStepSeconds == 0
+                                ? "Sin incremento"
+                                : "+\(ThresholdFormatting.durationSeconds(progressiveStepSeconds))",
+                            value: $progressiveStepSeconds,
+                            in: 0...300,
+                            step: 5
+                        )
+                        ThresholdSliderRow(
+                            title: "Tope máximo de pausa",
+                            valueText: ThresholdFormatting.durationSeconds(maxHoldSeconds),
+                            value: $maxHoldSeconds,
+                            in: baseHoldSeconds...600,
+                            step: 5
+                        )
+                        ThresholdSliderRow(
+                            title: "Duración del pase",
+                            valueText: "\(passMinutes) min",
+                            value: $passMinutes,
+                            in: 1...60,
+                            step: 1
+                        )
                     }
                     .listRowBackground(ThresholdTheme.bgCard)
 
@@ -180,7 +210,13 @@ public struct AppRuleEditorView: View {
                             .tint(ThresholdTheme.accentSage)
 
                         if hasDailyLimit {
-                            Stepper("Máximo diario: \(dailyEntryLimit) ingresos", value: $dailyEntryLimit, in: 1...99)
+                            ThresholdSliderRow(
+                                title: "Máximo diario",
+                                valueText: "\(dailyEntryLimit) \(dailyEntryLimit == 1 ? "ingreso" : "ingresos")",
+                                value: $dailyEntryLimit,
+                                in: 1...100,
+                                step: 1
+                            )
 
                             Picker("Al agotar el cupo", selection: $isEmergencyOnCap) {
                                 Text("Bloqueo total hasta mañana").tag(false)
@@ -188,7 +224,13 @@ public struct AppRuleEditorView: View {
                             }
 
                             if isEmergencyOnCap {
-                                Stepper("Espera de emergencia: \(emergencyHoldSeconds) s", value: $emergencyHoldSeconds, in: 10...180, step: 5)
+                                ThresholdSliderRow(
+                                    title: "Espera de emergencia",
+                                    valueText: ThresholdFormatting.durationSeconds(emergencyHoldSeconds),
+                                    value: $emergencyHoldSeconds,
+                                    in: 10...600,
+                                    step: 5
+                                )
                             }
                         }
                     }
@@ -199,7 +241,13 @@ public struct AppRuleEditorView: View {
                             .tint(ThresholdTheme.accentSage)
 
                         if overtimeAlertEnabled {
-                            Stepper("Avisar después de: \(overtimeAlertMinutes) min", value: $overtimeAlertMinutes, in: 1...120)
+                            ThresholdSliderRow(
+                                title: "Avisar después de",
+                                valueText: "\(overtimeAlertMinutes) min",
+                                value: $overtimeAlertMinutes,
+                                in: 1...60,
+                                step: 1
+                            )
                         }
                     }
                     .listRowBackground(ThresholdTheme.bgCard)
@@ -212,7 +260,7 @@ public struct AppRuleEditorView: View {
                     } header: {
                         Text("Enlace directo al entrar (opcional)")
                     } footer: {
-                        Text("Si se deja vacío o falla, usa automáticamente tu Shortcut ScreenFrictionReturn.")
+                        Text("Para apps conocidas (como Binance o Lemon Cash) se resuelve automáticamente si queda vacío; si falla, usa tu Shortcut ScreenFrictionReturn.")
                             .foregroundStyle(ThresholdTheme.inkSecondary)
                     }
                     .listRowBackground(ThresholdTheme.bgCard)
@@ -294,6 +342,6 @@ public struct AppRuleEditorView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(appearance.colorScheme)
     }
 }

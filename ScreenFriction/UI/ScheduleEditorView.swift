@@ -4,6 +4,7 @@ public struct ScheduleEditorView: View {
     private let existingSchedule: ProtectedSchedule?
     private let apps: [AppRule]
     private let groups: [AppGroup]
+    private let appearance: AppAppearance
     private let onSave: (ProtectedSchedule) -> Bool
     private let onDelete: ((UUID) -> Bool)?
 
@@ -12,13 +13,14 @@ public struct ScheduleEditorView: View {
     @State private var name: String
     @State private var isEnabled: Bool
     @State private var weekdays: Set<Int>
-    @State private var startDate: Date
-    @State private var endDate: Date
+    @State private var startMinute: Int
+    @State private var endMinute: Int
     @State private var appliesToAllApps: Bool
     @State private var selectedAppIDs: Set<UUID>
     @State private var selectedGroupIDs: Set<UUID>
     @State private var isStrictHold: Bool
     @State private var strictHoldSeconds: Int
+    @State private var showModeInfo: Bool = false
     @State private var showLockedRejectionAlert: Bool = false
 
     private static let weekdayButtons: [(id: Int, label: String)] = [
@@ -29,16 +31,19 @@ public struct ScheduleEditorView: View {
         existingSchedule: ProtectedSchedule?,
         apps: [AppRule],
         groups: [AppGroup],
+        appearance: AppAppearance = .system,
         onSave: @escaping (ProtectedSchedule) -> Bool,
         onDelete: ((UUID) -> Bool)? = nil
     ) {
-        self.existingSchedule = existingSchedule
+        let normalizedExisting = existingSchedule?.normalized()
+        self.existingSchedule = normalizedExisting
         self.apps = apps
         self.groups = groups
+        self.appearance = appearance
         self.onSave = onSave
         self.onDelete = onDelete
 
-        let target = existingSchedule?.targetScope ?? .allApps
+        let target = normalizedExisting?.targetScope ?? .allApps
         let allApps: Bool
         let initApps: Set<UUID>
         let initGroups: Set<UUID>
@@ -53,7 +58,7 @@ public struct ScheduleEditorView: View {
             initGroups = groupIDs
         }
 
-        let enforcement = existingSchedule?.enforcement ?? .hardBlock
+        let enforcement = normalizedExisting?.enforcement ?? .hardBlock
         let strict: Bool
         let strictSecs: Int
         switch enforcement {
@@ -65,24 +70,16 @@ public struct ScheduleEditorView: View {
             strictSecs = seconds
         }
 
-        _name = State(initialValue: existingSchedule?.name ?? "")
-        _isEnabled = State(initialValue: existingSchedule?.isEnabled ?? true)
-        _weekdays = State(initialValue: existingSchedule?.weekdays ?? [2, 3, 4, 5, 6])
-        _startDate = State(initialValue: ThresholdFormatting.minuteDate(existingSchedule?.startMinuteOfDay ?? 9 * 60))
-        _endDate = State(initialValue: ThresholdFormatting.minuteDate(existingSchedule?.endMinuteOfDay ?? 18 * 60))
+        _name = State(initialValue: normalizedExisting?.name ?? "")
+        _isEnabled = State(initialValue: normalizedExisting?.isEnabled ?? true)
+        _weekdays = State(initialValue: normalizedExisting?.weekdays ?? [2, 3, 4, 5, 6])
+        _startMinute = State(initialValue: normalizedExisting?.startMinuteOfDay ?? 9 * 60)
+        _endMinute = State(initialValue: normalizedExisting?.endMinuteOfDay ?? 18 * 60)
         _appliesToAllApps = State(initialValue: allApps)
         _selectedAppIDs = State(initialValue: initApps)
         _selectedGroupIDs = State(initialValue: initGroups)
         _isStrictHold = State(initialValue: strict)
         _strictHoldSeconds = State(initialValue: strictSecs)
-    }
-
-    private var startMinute: Int {
-        ThresholdFormatting.minuteOfDay(from: startDate)
-    }
-
-    private var endMinute: Int {
-        ThresholdFormatting.minuteOfDay(from: endDate)
     }
 
     private var canSave: Bool {
@@ -131,18 +128,12 @@ public struct ScheduleEditorView: View {
                         }
                         .padding(.vertical, 4)
 
-                        DatePicker("Desde", selection: $startDate, displayedComponents: .hourAndMinute)
-                        DatePicker("Hasta", selection: $endDate, displayedComponents: .hourAndMinute)
-
-                        if startMinute > endMinute {
-                            HStack(spacing: 8) {
-                                Image(systemName: "moon.stars")
-                                    .foregroundStyle(ThresholdTheme.accentOchre)
-                                Text("Cruza medianoche (se extiende hasta la mañana siguiente)")
-                                    .font(.system(size: 12.5))
-                                    .foregroundStyle(ThresholdTheme.inkSecondary)
-                            }
-                        }
+                        TimeRangeSlider(
+                            startMinute: $startMinute,
+                            endMinute: $endMinute,
+                            defaultStartMinute: 9 * 60,
+                            defaultEndMinute: 18 * 60
+                        )
                     }
                     .listRowBackground(ThresholdTheme.bgCard)
 
@@ -152,8 +143,64 @@ public struct ScheduleEditorView: View {
                             Text("Pausa estricta").tag(true)
                         }
 
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                showModeInfo.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: showModeInfo ? "info.circle.fill" : "info.circle")
+                                    .font(.system(size: 13.5, weight: .medium))
+                                    .foregroundStyle(ThresholdTheme.accentSage)
+                                Text("¿Qué hace cada modo?")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(ThresholdTheme.inkSecondary)
+                                Spacer()
+                                Image(systemName: showModeInfo ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(ThresholdTheme.inkMuted)
+                            }
+                            .padding(.vertical, 2)
+                        }
+                        .buttonStyle(.plain)
+
+                        if showModeInfo {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(alignment: .top, spacing: 8) {
+                                    Image(systemName: "hand.raised.fill")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(ThresholdTheme.accentTerracotta)
+                                        .padding(.top, 2)
+                                    Text("**Bloqueo total:** impide entrar a las apps alcanzadas durante toda la franja horaria (solo muestra \"No entrar\").")
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(ThresholdTheme.inkSecondary)
+                                }
+                                HStack(alignment: .top, spacing: 8) {
+                                    Image(systemName: "hourglass")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(ThresholdTheme.accentOchre)
+                                        .padding(.top, 2)
+                                    Text("**Pausa estricta:** exige esperar al menos el tiempo elegido antes de habilitar el ingreso (si tu fricción progresiva ya era mayor, aplica la mayor).")
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(ThresholdTheme.inkSecondary)
+                                }
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(ThresholdTheme.bgCardElevated)
+                            )
+                        }
+
                         if isStrictHold {
-                            Stepper("Espera mínima: \(strictHoldSeconds) s", value: $strictHoldSeconds, in: 5...180, step: 5)
+                            ThresholdSliderRow(
+                                title: "Espera mínima",
+                                valueText: ThresholdFormatting.durationSeconds(strictHoldSeconds),
+                                value: $strictHoldSeconds,
+                                in: 5...600,
+                                step: 5
+                            )
                         }
                     }
                     .listRowBackground(ThresholdTheme.bgCard)
@@ -253,7 +300,7 @@ public struct ScheduleEditorView: View {
                 Text("El bloqueo se activó antes de guardar tus cambios.")
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(appearance.colorScheme)
     }
 
     private func selectionRow(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {

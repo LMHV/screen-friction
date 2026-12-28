@@ -63,6 +63,7 @@ enum SettingsLockFormatting {
 }
 
 public struct SettingsLockEditorView: View {
+    private let appearance: AppAppearance
     private let onSave: (SettingsLockConfig) -> Bool
 
     @Environment(\.dismiss) private var dismiss
@@ -70,8 +71,8 @@ public struct SettingsLockEditorView: View {
     @State private var isEnabled: Bool
     @State private var mode: SettingsLockMode
     @State private var weekdays: Set<Int>
-    @State private var startDate: Date
-    @State private var endDate: Date
+    @State private var startMinute: Int
+    @State private var endMinute: Int
     @State private var cooldownDelayMinutes: Int
     @State private var unlockWindowMinutes: Int
     @State private var showImmediateLockAlert: Bool = false
@@ -88,27 +89,25 @@ public struct SettingsLockEditorView: View {
         (1440, "24 h"),
     ]
 
+    private static let cooldownStops: [Int] = [
+        5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 1080, 1440, 2160, 2880, 3600, 4320,
+    ]
+
     public init(
         initialLock: SettingsLockConfig,
+        appearance: AppAppearance = .system,
         onSave: @escaping (SettingsLockConfig) -> Bool
     ) {
+        self.appearance = appearance
         self.onSave = onSave
         let norm = initialLock.normalized()
         _isEnabled = State(initialValue: norm.isEnabled)
         _mode = State(initialValue: norm.mode)
         _weekdays = State(initialValue: norm.weekdays)
-        _startDate = State(initialValue: ThresholdFormatting.minuteDate(norm.startMinuteOfDay))
-        _endDate = State(initialValue: ThresholdFormatting.minuteDate(norm.endMinuteOfDay))
+        _startMinute = State(initialValue: norm.startMinuteOfDay)
+        _endMinute = State(initialValue: norm.endMinuteOfDay)
         _cooldownDelayMinutes = State(initialValue: norm.cooldownDelayMinutes)
         _unlockWindowMinutes = State(initialValue: norm.unlockWindowMinutes)
-    }
-
-    private var startMinute: Int {
-        ThresholdFormatting.minuteOfDay(from: startDate)
-    }
-
-    private var endMinute: Int {
-        ThresholdFormatting.minuteOfDay(from: endDate)
     }
 
     private var candidateLock: SettingsLockConfig {
@@ -281,7 +280,7 @@ public struct SettingsLockEditorView: View {
                 Text("El bloqueo se activó antes de guardar tus cambios.")
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(appearance.colorScheme)
     }
 
     private var scheduledWindowSection: some View {
@@ -310,26 +309,12 @@ public struct SettingsLockEditorView: View {
             }
             .padding(.vertical, 4)
 
-            DatePicker("Desde", selection: $startDate, displayedComponents: .hourAndMinute)
-            DatePicker("Hasta", selection: $endDate, displayedComponents: .hourAndMinute)
-
-            if startMinute > endMinute {
-                HStack(spacing: 8) {
-                    Image(systemName: "moon.stars")
-                        .foregroundStyle(ThresholdTheme.accentOchre)
-                    Text("Cruza medianoche (continúa hasta la mañana siguiente)")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(ThresholdTheme.inkSecondary)
-                }
-            } else if startMinute == endMinute {
-                HStack(spacing: 8) {
-                    Image(systemName: "sun.max")
-                        .foregroundStyle(ThresholdTheme.accentSage)
-                    Text("Ventana de 24 horas en los días seleccionados")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(ThresholdTheme.inkSecondary)
-                }
-            }
+            TimeRangeSlider(
+                startMinute: $startMinute,
+                endMinute: $endMinute,
+                defaultStartMinute: 10 * 60,
+                defaultEndMinute: 12 * 60
+            )
         }
         .listRowBackground(ThresholdTheme.bgCard)
     }
@@ -359,18 +344,16 @@ public struct SettingsLockEditorView: View {
                 .padding(.vertical, 2)
             }
 
-            Stepper {
-                Text("Tiempo de espera: \(SettingsLockFormatting.durationMinutes(cooldownDelayMinutes))")
-            } onIncrement: {
-                let step = cooldownDelayMinutes < 60 ? 5 : (cooldownDelayMinutes < 360 ? 15 : 60)
-                cooldownDelayMinutes = min(SettingsLockConfig.maxCooldownMinutes, cooldownDelayMinutes + step)
-            } onDecrement: {
-                let step = cooldownDelayMinutes <= 60 ? 5 : (cooldownDelayMinutes <= 360 ? 15 : 60)
-                cooldownDelayMinutes = max(SettingsLockConfig.minCooldownMinutes, cooldownDelayMinutes - step)
-            }
+            ThresholdStopSliderRow(
+                title: "Tiempo de espera",
+                valueText: SettingsLockFormatting.durationMinutes(cooldownDelayMinutes),
+                value: $cooldownDelayMinutes,
+                stops: Self.cooldownStops
+            )
 
-            Stepper(
-                "Ventana al desbloquear: \(unlockWindowMinutes) min",
+            ThresholdSliderRow(
+                title: "Ventana al desbloquear",
+                valueText: "\(unlockWindowMinutes) min",
                 value: $unlockWindowMinutes,
                 in: SettingsLockConfig.minUnlockWindowMinutes...SettingsLockConfig.maxUnlockWindowMinutes,
                 step: 5

@@ -4,6 +4,7 @@ public struct GroupEditorView: View {
     private let existingGroup: AppGroup?
     private let availableApps: [AppRule]
     private let isSettingsLocked: Bool
+    private let appearance: AppAppearance
     private let onSave: (AppGroup, Set<UUID>) -> Bool
     private let onDelete: ((UUID) -> Bool)?
 
@@ -22,16 +23,19 @@ public struct GroupEditorView: View {
         existingGroup: AppGroup?,
         availableApps: [AppRule],
         isSettingsLocked: Bool = false,
+        appearance: AppAppearance = .system,
         onSave: @escaping (AppGroup, Set<UUID>) -> Bool,
         onDelete: ((UUID) -> Bool)? = nil
     ) {
-        self.existingGroup = existingGroup
+        let normalizedExisting = existingGroup?.normalized()
+        self.existingGroup = normalizedExisting
         self.availableApps = availableApps
         self.isSettingsLocked = isSettingsLocked
+        self.appearance = appearance
         self.onSave = onSave
         self.onDelete = onDelete
 
-        let cap = existingGroup?.capBehavior ?? .hardBlock
+        let cap = normalizedExisting?.capBehavior ?? .hardBlock
         let isEmergency: Bool
         let emergencySec: Int
         switch cap {
@@ -43,16 +47,16 @@ public struct GroupEditorView: View {
             emergencySec = seconds
         }
 
-        let initialMembers: Set<UUID> = existingGroup.map { group in
+        let initialMembers: Set<UUID> = normalizedExisting.map { group in
             Set(availableApps.filter { $0.groupID == group.id }.map(\.id))
         } ?? []
 
-        _name = State(initialValue: existingGroup?.name ?? "")
-        _isEnabled = State(initialValue: existingGroup?.isEnabled ?? true)
-        _dailyEntryLimit = State(initialValue: existingGroup?.dailyEntryLimit ?? 5)
+        _name = State(initialValue: normalizedExisting?.name ?? "")
+        _isEnabled = State(initialValue: normalizedExisting?.isEnabled ?? true)
+        _dailyEntryLimit = State(initialValue: normalizedExisting?.dailyEntryLimit ?? 5)
         _isEmergencyOnCap = State(initialValue: isEmergency)
         _emergencyHoldSeconds = State(initialValue: emergencySec)
-        _shareProgressiveFriction = State(initialValue: existingGroup?.shareProgressiveFriction ?? false)
+        _shareProgressiveFriction = State(initialValue: normalizedExisting?.shareProgressiveFriction ?? false)
         _selectedAppIDs = State(initialValue: initialMembers)
     }
 
@@ -82,7 +86,13 @@ public struct GroupEditorView: View {
                     .listRowBackground(ThresholdTheme.bgCard)
 
                     Section("Cupo diario compartido") {
-                        Stepper("Máximo del grupo: \(dailyEntryLimit) ingresos", value: $dailyEntryLimit, in: 1...99)
+                        ThresholdSliderRow(
+                            title: "Máximo del grupo",
+                            valueText: "\(dailyEntryLimit) \(dailyEntryLimit == 1 ? "ingreso" : "ingresos")",
+                            value: $dailyEntryLimit,
+                            in: 1...100,
+                            step: 1
+                        )
 
                         Picker("Al agotar el cupo", selection: $isEmergencyOnCap) {
                             Text("Bloqueo total hasta mañana").tag(false)
@@ -90,7 +100,13 @@ public struct GroupEditorView: View {
                         }
 
                         if isEmergencyOnCap {
-                            Stepper("Espera de emergencia: \(emergencyHoldSeconds) s", value: $emergencyHoldSeconds, in: 10...180, step: 5)
+                            ThresholdSliderRow(
+                                title: "Espera de emergencia",
+                                valueText: ThresholdFormatting.durationSeconds(emergencyHoldSeconds),
+                                value: $emergencyHoldSeconds,
+                                in: 10...600,
+                                step: 5
+                            )
                         }
 
                         Toggle("Compartir escalada de fricción", isOn: $shareProgressiveFriction)
@@ -203,6 +219,6 @@ public struct GroupEditorView: View {
                 Text(lockedRejectionMessage ?? "")
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(appearance.colorScheme)
     }
 }
