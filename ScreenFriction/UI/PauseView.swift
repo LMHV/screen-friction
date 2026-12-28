@@ -315,7 +315,7 @@ private struct PauseCountdownContentView: View {
             syncBreathingHaptics(for: scenePhase)
         }
         .onChange(of: snapshot.isReady, initial: true) { _, isReady in
-            if isReady {
+            if isReady, scenePhase == .active {
                 router.handleReadyReached()
             }
         }
@@ -332,7 +332,15 @@ private struct PauseCountdownContentView: View {
     }
 
     private func syncBreathingHaptics(for phase: ScenePhase) {
-        guard phase == .active, !snapshot.isReady, guidedBreathingEnabled else {
+        guard phase == .active else {
+            router.handleBreathingSessionInactive(sessionID: session.id)
+            return
+        }
+        if snapshot.isReady {
+            router.handleReadyReached()
+            return
+        }
+        guard guidedBreathingEnabled else {
             router.handleBreathingSessionInactive(sessionID: session.id)
             return
         }

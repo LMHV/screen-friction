@@ -13,6 +13,10 @@ final class HapticsCurveTests: XCTestCase {
         XCTAssertEqual(intensity.first?.time ?? -1, 0, accuracy: 0.0001)
         XCTAssertEqual(intensity.last?.time ?? -1, 10.0, accuracy: 0.0001)
         assertStrictlyAscending(intensity)
+        for point in intensity {
+            XCTAssertGreaterThanOrEqual(point.value, 0.0)
+            XCTAssertLessThanOrEqual(point.value, 1.0)
+        }
 
         let sharpness = SystemHaptics.slicedControlPoints(
             SystemHaptics.canonicalSharpnessDeltaCurve,
@@ -22,10 +26,31 @@ final class HapticsCurveTests: XCTestCase {
         XCTAssertEqual(sharpness.count, SystemHaptics.canonicalSharpnessDeltaCurve.count)
         assertStrictlyAscending(sharpness)
         for point in sharpness {
+            XCTAssertGreaterThanOrEqual(point.value, -1.0)
+            XCTAssertLessThanOrEqual(point.value, 1.0)
             let effective = SystemHaptics.baseContinuousSharpness + point.value
             XCTAssertGreaterThanOrEqual(effective, 0.0)
             XCTAssertLessThanOrEqual(effective, 1.0)
         }
+
+        // Negative and beyond-cycle offsets clamp safely with >= 2 strictly ascending points
+        let negative = SystemHaptics.slicedControlPoints(
+            SystemHaptics.canonicalIntensityCurve,
+            startOffset: -2.0,
+            duration: 2.0
+        )
+        XCTAssertGreaterThanOrEqual(negative.count, 2)
+        assertStrictlyAscending(negative)
+
+        let pastEnd = SystemHaptics.slicedControlPoints(
+            SystemHaptics.canonicalIntensityCurve,
+            startOffset: 15.0,
+            duration: 1.5
+        )
+        XCTAssertEqual(pastEnd.count, 2)
+        XCTAssertEqual(pastEnd[0].value, SystemHaptics.canonicalIntensityCurve.last!.value, accuracy: 0.001)
+        XCTAssertEqual(pastEnd[1].value, SystemHaptics.canonicalIntensityCurve.last!.value, accuracy: 0.001)
+        assertStrictlyAscending(pastEnd)
     }
 
     @MainActor

@@ -179,6 +179,7 @@ public final class FrictionRouter {
         case .allowSilently:
             return nil
         case let .pause(plan):
+            stopActiveBreathingIfNeeded()
             isActionLocked = false
             readyHapticSessionID = nil
             lastBreathingCueKey = nil
@@ -208,6 +209,7 @@ public final class FrictionRouter {
             activeSession = session
             return session
         case let .blocked(context):
+            stopActiveBreathingIfNeeded()
             isActionLocked = false
             readyHapticSessionID = nil
             lastBreathingCueKey = nil
@@ -265,6 +267,7 @@ public final class FrictionRouter {
             isPreview: true,
             startedAt: now
         )
+        stopActiveBreathingIfNeeded()
         isActionLocked = false
         readyHapticSessionID = nil
         lastBreathingCueKey = nil
@@ -454,6 +457,7 @@ public final class FrictionRouter {
             let key = AppNameSanitizer.passKey(for: sanitized)
             let rule = configStore.rule(for: sanitized)?.normalized()
             let defaults = configStore.load().defaults.normalized()
+            stopActiveBreathingIfNeeded()
             isActionLocked = false
             readyHapticSessionID = nil
             lastBreathingCueKey = nil
@@ -922,6 +926,12 @@ public final class FrictionRouter {
     }
 
     // MARK: - Private Helpers
+
+    private func stopActiveBreathingIfNeeded() {
+        guard activeBreathingSessionID != nil else { return }
+        activeBreathingSessionID = nil
+        haptics.stopBreathingSession()
+    }
 
     private func entriesTodayForAppGroup(
         passKey: String,

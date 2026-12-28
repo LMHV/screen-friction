@@ -84,7 +84,7 @@ public extension HapticsFeedback {
     }
 }
 
-/// CoreHaptics engine driving continuous breathing waves AND crisp action cues
+/// Single shared CoreHaptics engine driving continuous breathing waves AND crisp action cues
 /// (which work even when iOS "System Haptics" is turned off), backed by retained UIKit generators.
 @MainActor
 public final class SystemHaptics: HapticsFeedback {
@@ -122,20 +122,24 @@ public final class SystemHaptics: HapticsFeedback {
         HapticMarkerSpec(time: 6.0, intensity: 0.82, sharpness: 0.35),
     ]
 
-    private var breathingEngine: CHHapticEngine?
+    private static let maxRecoveryAttemptsPerSession = 2
+
+    /// Single shared engine prevents asynchronous stop/start contention between breathing and one-shot cues.
+    private var engine: CHHapticEngine?
+    private var engineToken: UInt64 = 0
+
     private var continuousPlayer: (any CHHapticPatternPlayer)?
     private var markerPlayer: (any CHHapticPatternPlayer)?
+    private var oneShotPlayer: (any CHHapticPatternPlayer)?
+    private var oneShotMarkerPlayer: (any CHHapticPatternPlayer)?
+
     private var loopTask: Task<Void, Never>?
     private var isCoreHapticsActive = false
     private var sessionToken: UInt64 = 0
+    private var recoveryAttempts = 0
     private var sessionTotalDuration: Double = 0
     private var sessionInitialElapsed: Double = 0
     private var sessionStartedInstant: ContinuousClock.Instant?
-
-    private var oneShotEngine: CHHapticEngine?
-    private var oneShotPlayer: (any CHHapticPatternPlayer)?
-    private var oneShotMarkerPlayer: (any CHHapticPatternPlayer)?
-    private var oneShotToken: UInt64 = 0
 
     #if canImport(UIKit)
     private var notificationFallback: UINotificationFeedbackGenerator?
@@ -151,7 +155,7 @@ public final class SystemHaptics: HapticsFeedback {
     // MARK: - One-Shot Cues
 
     public func playReadyTick() {
-        stopBreathingSession()
+        stopBreathingPlayback(stopEngine: false)
         let events = [
             CHHapticEvent(
                 eventType: .hapticTransient,
@@ -176,7 +180,7 @@ public final class SystemHaptics: HapticsFeedback {
     }
 
     public func playCancelImpact() {
-        stopBreathingSession()
+        stopBreathingPlayback(stopEngine: false)
         let events = [
             CHHapticEvent(
                 eventType: .hapticTransient,
@@ -193,7 +197,7 @@ public final class SystemHaptics: HapticsFeedback {
     }
 
     public func playEnterSuccess() {
-        stopBreathingSession()
+        stopBreathingPlayback(stopEngine: false)
         let events = [
             CHHapticEvent(
                 eventType: .hapticTransient,
@@ -219,7 +223,7 @@ public final class SystemHaptics: HapticsFeedback {
 
     @discardableResult
     public func runDiagnosticPulse() -> HapticDiagnosticResult {
-        stopBreathingSession()
+        stopBreathingPlayback(stopEngine: false)
         let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         let supports = CHHapticEngine.capabilitiesForHardware().supportsHaptics
         guard supports else {
@@ -315,10 +319,12 @@ public final class SystemHaptics: HapticsFeedback {
         durationSeconds: Int,
         initialElapsedSeconds: Double = 0
     ) {
-        stopBreathingSession()
+        stopBreathingPlayback(stopEngine: false)
 
         sessionToken &+= 1
         let token = sessionToken
+        recoveryAttempts = 0
+
         let clampedTotal = Double(CountdownModel.clampSeconds(durationSeconds))
         let clampedElapsed = max(0, min(clampedTotal, initialElapsedSeconds))
         let remaining = clampedTotal - clampedElapsed
@@ -330,15 +336,9 @@ public final class SystemHaptics: HapticsFeedback {
         }
 
         do {
-            let hapticEngine = try CHHapticEngine()
-            hapticEngine.playsHapticsOnly = true
-            // Keep engine alive across the entire pause; stopped explicitly in `stopBreathingSession()`.
-            hapticEngine.isAutoShutdownEnabled = false
-            hapticEngine.resetHandler = Self.makeBreathingResetHandler(owner: self, token: token)
-            hapticEngine.stoppedHandler = Self.makeBreathingStoppedHandler(owner: self, token: token)
+            let hapticEngine = try ensureEngine(autoShutdown: false)
             try hapticEngine.start()
 
-            self.breathingEngine = hapticEngine
             self.isCoreHapticsActive = true
             self.sessionTotalDuration = clampedTotal
             self.sessionInitialElapsed = clampedElapsed
@@ -352,7 +352,7 @@ public final class SystemHaptics: HapticsFeedback {
 
             // Play first segment immediately synchronously (no async runloop delay).
             guard playCyclePattern(offsetInCycle: firstOffset, duration: firstDuration) else {
-                prepareUIKitBreathingFallbacks()
+                teardownBreathingToFallback()
                 return
             }
 
@@ -382,7 +382,7 @@ public final class SystemHaptics: HapticsFeedback {
 
                     let segmentDuration = min(BreathingModel.cycleSeconds, left)
                     if !self.playCyclePattern(offsetInCycle: 0, duration: segmentDuration) {
-                        self.prepareUIKitBreathingFallbacks()
+                        self.teardownBreathingToFallback()
                         return
                     }
                     scheduledLocalElapsed += segmentDuration
@@ -392,17 +392,57 @@ public final class SystemHaptics: HapticsFeedback {
                 self.stopBreathingSession()
             }
         } catch {
-            isCoreHapticsActive = false
-            breathingEngine = nil
-            prepareUIKitBreathingFallbacks()
+            teardownBreathingToFallback()
         }
     }
 
     public func stopBreathingSession() {
+        stopBreathingPlayback(stopEngine: true)
+    }
+
+    // MARK: - Engine Lifecycle & Bounded Recovery
+
+    private func ensureEngine(autoShutdown: Bool, forceRecreate: Bool = false) throws -> CHHapticEngine {
+        if forceRecreate {
+            releaseEngine()
+        }
+
+        if let existing = engine {
+            existing.isAutoShutdownEnabled = autoShutdown
+            return existing
+        }
+
+        engineToken &+= 1
+        let eToken = engineToken
+        let created = try CHHapticEngine()
+        created.playsHapticsOnly = true
+        created.isAutoShutdownEnabled = autoShutdown
+        created.resetHandler = Self.makeEngineResetHandler(owner: self, engineToken: eToken)
+        created.stoppedHandler = Self.makeEngineStoppedHandler(owner: self, engineToken: eToken)
+        engine = created
+        return created
+    }
+
+    private func releaseEngine() {
+        engineToken &+= 1
+        try? continuousPlayer?.stop(atTime: CHHapticTimeImmediate)
+        continuousPlayer = nil
+        try? markerPlayer?.stop(atTime: CHHapticTimeImmediate)
+        markerPlayer = nil
+        try? oneShotPlayer?.stop(atTime: CHHapticTimeImmediate)
+        oneShotPlayer = nil
+        try? oneShotMarkerPlayer?.stop(atTime: CHHapticTimeImmediate)
+        oneShotMarkerPlayer = nil
+        engine?.stop(completionHandler: nil)
+        engine = nil
+    }
+
+    private func stopBreathingPlayback(stopEngine: Bool) {
         sessionToken &+= 1
         loopTask?.cancel()
         loopTask = nil
         isCoreHapticsActive = false
+        recoveryAttempts = 0
         sessionStartedInstant = nil
         sessionTotalDuration = 0
         sessionInitialElapsed = 0
@@ -410,63 +450,85 @@ public final class SystemHaptics: HapticsFeedback {
         continuousPlayer = nil
         try? markerPlayer?.stop(atTime: CHHapticTimeImmediate)
         markerPlayer = nil
-        breathingEngine?.stop(completionHandler: nil)
-        breathingEngine = nil
+        if stopEngine {
+            releaseEngine()
+        }
     }
 
-    // MARK: - CoreHaptics Recovery Handlers
+    private func teardownBreathingToFallback() {
+        stopBreathingPlayback(stopEngine: true)
+        prepareUIKitBreathingFallbacks()
+    }
 
     /// Nonisolated factories prevent Swift 6 from inferring `@MainActor` isolation on Objective-C
     /// CoreHaptics callbacks invoked on an internal background queue.
-    private nonisolated static func makeBreathingResetHandler(
+    private nonisolated static func makeEngineResetHandler(
         owner: SystemHaptics,
-        token: UInt64
+        engineToken: UInt64
     ) -> CHHapticEngine.ResetHandler {
         { [weak owner] in
             Task { @MainActor [weak owner] in
-                guard let owner, owner.sessionToken == token, owner.isCoreHapticsActive else { return }
-                owner.recoverBreathingEngine(token: token)
+                guard let owner, owner.engineToken == engineToken else { return }
+                owner.handleEngineReset()
             }
         }
     }
 
-    private nonisolated static func makeBreathingStoppedHandler(
+    private nonisolated static func makeEngineStoppedHandler(
         owner: SystemHaptics,
-        token: UInt64
+        engineToken: UInt64
     ) -> CHHapticEngine.StoppedHandler {
         { [weak owner] reason in
             Task { @MainActor [weak owner] in
-                guard let owner, owner.sessionToken == token, owner.isCoreHapticsActive else { return }
-                if reason == .applicationSuspended {
-                    owner.isCoreHapticsActive = false
-                    return
-                }
-                owner.recoverBreathingEngine(token: token)
+                guard let owner, owner.engineToken == engineToken else { return }
+                owner.handleEngineStopped(reason: reason)
             }
         }
     }
 
-    private nonisolated static func makeOneShotResetHandler(
-        owner: SystemHaptics,
-        token: UInt64
-    ) -> CHHapticEngine.ResetHandler {
-        { [weak owner] in
-            Task { @MainActor [weak owner] in
-                guard let owner, owner.oneShotToken == token else { return }
-                owner.oneShotPlayer = nil
-                owner.oneShotMarkerPlayer = nil
-                owner.oneShotEngine = nil
-            }
-        }
-    }
-
-    private func recoverBreathingEngine(token: UInt64) {
-        guard sessionToken == token,
-              isCoreHapticsActive,
-              let startedInstant = sessionStartedInstant
-        else {
+    private func handleEngineReset() {
+        oneShotPlayer = nil
+        oneShotMarkerPlayer = nil
+        guard isCoreHapticsActive else {
+            releaseEngine()
             return
         }
+        attemptBoundedBreathingRecovery(forceRecreate: true)
+    }
+
+    private func handleEngineStopped(reason: CHHapticEngine.StoppedReason) {
+        oneShotPlayer = nil
+        oneShotMarkerPlayer = nil
+        guard isCoreHapticsActive else {
+            if reason == .engineDestroyed || reason == .systemError {
+                releaseEngine()
+            }
+            return
+        }
+
+        switch reason {
+        case .applicationSuspended, .audioSessionInterrupt, .systemError:
+            // Do not fight OS suspension, audio interruptions, or hardware errors with a retry loop.
+            teardownBreathingToFallback()
+        case .engineDestroyed:
+            attemptBoundedBreathingRecovery(forceRecreate: true)
+        case .idleTimeout, .notifyWhenFinished:
+            attemptBoundedBreathingRecovery(forceRecreate: false)
+        @unknown default:
+            teardownBreathingToFallback()
+        }
+    }
+
+    private func attemptBoundedBreathingRecovery(forceRecreate: Bool) {
+        guard isCoreHapticsActive,
+              recoveryAttempts < Self.maxRecoveryAttemptsPerSession,
+              let startedInstant = sessionStartedInstant
+        else {
+            teardownBreathingToFallback()
+            return
+        }
+        recoveryAttempts += 1
+
         let elapsedSinceStart = startedInstant.duration(to: ContinuousClock().now)
         let secondsSinceStart = Double(elapsedSinceStart.components.seconds)
             + Double(elapsedSinceStart.components.attoseconds) / 1e18
@@ -478,23 +540,15 @@ public final class SystemHaptics: HapticsFeedback {
         }
 
         do {
-            if let engine = breathingEngine {
-                try engine.start()
-            } else {
-                let fresh = try CHHapticEngine()
-                fresh.playsHapticsOnly = true
-                fresh.isAutoShutdownEnabled = false
-                fresh.resetHandler = Self.makeBreathingResetHandler(owner: self, token: token)
-                fresh.stoppedHandler = Self.makeBreathingStoppedHandler(owner: self, token: token)
-                try fresh.start()
-                breathingEngine = fresh
-            }
+            let recovered = try ensureEngine(autoShutdown: false, forceRecreate: forceRecreate)
+            try recovered.start()
             let offset = totalElapsed.truncatingRemainder(dividingBy: BreathingModel.cycleSeconds)
             let segment = min(BreathingModel.cycleSeconds - offset, remaining)
-            _ = playCyclePattern(offsetInCycle: offset, duration: segment)
+            if !playCyclePattern(offsetInCycle: offset, duration: segment) {
+                teardownBreathingToFallback()
+            }
         } catch {
-            isCoreHapticsActive = false
-            prepareUIKitBreathingFallbacks()
+            teardownBreathingToFallback()
         }
     }
 
@@ -502,13 +556,12 @@ public final class SystemHaptics: HapticsFeedback {
 
     @discardableResult
     private func playCyclePattern(offsetInCycle: Double, duration: Double) -> Bool {
-        guard let engine = breathingEngine, isCoreHapticsActive else { return false }
-        let safeOffset = max(0, min(BreathingModel.cycleSeconds - 0.1, offsetInCycle))
-        let maxRemainingInCycle = max(0.1, BreathingModel.cycleSeconds - safeOffset)
+        guard let engine, isCoreHapticsActive else { return false }
+        let safeOffset = max(0, min(BreathingModel.cycleSeconds - 0.15, offsetInCycle))
+        let maxRemainingInCycle = max(0.15, BreathingModel.cycleSeconds - safeOffset)
         let safeDuration = max(0.15, min(maxRemainingInCycle, duration))
 
         do {
-            // Re-ensure engine is running (idempotent when already started).
             try engine.start()
 
             let continuousEvent = CHHapticEvent(
@@ -580,7 +633,6 @@ public final class SystemHaptics: HapticsFeedback {
             }
             return true
         } catch {
-            isCoreHapticsActive = false
             return false
         }
     }
@@ -591,21 +643,35 @@ public final class SystemHaptics: HapticsFeedback {
         markerEvents: [CHHapticEvent] = []
     ) -> Result<Void, Error> {
         guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else {
-            return .failure(NSError(domain: "CoreHaptics", code: -4809, userInfo: nil))
+            return .failure(
+                NSError(
+                    domain: CHHapticErrorDomain,
+                    code: CHHapticError.Code.notSupported.rawValue,
+                    userInfo: nil
+                )
+            )
         }
 
         do {
-            try startOneShot(events: events, parameterCurves: parameterCurves, markerEvents: markerEvents)
+            try startOneShot(
+                events: events,
+                parameterCurves: parameterCurves,
+                markerEvents: markerEvents,
+                forceRecreate: false
+            )
             return .success(())
         } catch {
-            // Recreate stale engine once and retry.
-            oneShotPlayer = nil
-            oneShotMarkerPlayer = nil
-            oneShotEngine = nil
+            // Cleanly stop and recreate engine once on transient server disconnect.
             do {
-                try startOneShot(events: events, parameterCurves: parameterCurves, markerEvents: markerEvents)
+                try startOneShot(
+                    events: events,
+                    parameterCurves: parameterCurves,
+                    markerEvents: markerEvents,
+                    forceRecreate: true
+                )
                 return .success(())
             } catch let retryError {
+                releaseEngine()
                 return .failure(retryError)
             }
         }
@@ -614,26 +680,15 @@ public final class SystemHaptics: HapticsFeedback {
     private func startOneShot(
         events: [CHHapticEvent],
         parameterCurves: [CHHapticParameterCurve],
-        markerEvents: [CHHapticEvent]
+        markerEvents: [CHHapticEvent],
+        forceRecreate: Bool
     ) throws {
-        let engine: CHHapticEngine
-        if let existing = oneShotEngine {
-            engine = existing
-        } else {
-            oneShotToken &+= 1
-            let token = oneShotToken
-            let created = try CHHapticEngine()
-            created.playsHapticsOnly = true
-            created.isAutoShutdownEnabled = true
-            created.resetHandler = Self.makeOneShotResetHandler(owner: self, token: token)
-            oneShotEngine = created
-            engine = created
-        }
+        let sharedEngine = try ensureEngine(autoShutdown: true, forceRecreate: forceRecreate)
+        try sharedEngine.start()
 
-        try engine.start()
         let pattern = try CHHapticPattern(events: events, parameterCurves: parameterCurves)
         try? oneShotPlayer?.stop(atTime: CHHapticTimeImmediate)
-        let player = try engine.makePlayer(with: pattern)
+        let player = try sharedEngine.makePlayer(with: pattern)
         oneShotPlayer = player
         try player.start(atTime: CHHapticTimeImmediate)
 
@@ -641,7 +696,7 @@ public final class SystemHaptics: HapticsFeedback {
         oneShotMarkerPlayer = nil
         if !markerEvents.isEmpty {
             let markersPattern = try CHHapticPattern(events: markerEvents, parameterCurves: [])
-            let mPlayer = try engine.makePlayer(with: markersPattern)
+            let mPlayer = try sharedEngine.makePlayer(with: markersPattern)
             oneShotMarkerPlayer = mPlayer
             try mPlayer.start(atTime: CHHapticTimeImmediate)
         }
