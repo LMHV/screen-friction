@@ -1,0 +1,100 @@
+import XCTest
+@testable import ScreenFriction
+
+final class MetricsCalculatorTests: XCTestCase {
+    private static func utcCalendar() -> Calendar {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        return cal
+    }
+
+    private static func utcDate(year: Int, month: Int, day: Int, hour: Int = 12) -> Date {
+        utcCalendar().date(from: DateComponents(year: year, month: month, day: day, hour: hour))!
+    }
+
+    func testEmptyEventsProduceZeroFilledDailySeriesAndNilResistanceRate() {
+        let cal = Self.utcCalendar()
+        let anchor = Self.utcDate(year: 2026, month: 12, day: 28)
+
+        let week = MetricsCalculator.summarize(events: [], period: .week, anchorDate: anchor, calendar: cal)
+        XCTAssertEqual(week.dailySeries.count, 7)
+        XCTAssertEqual(week.resistedCount, 0)
+        XCTAssertEqual(week.enteredCount, 0)
+        XCTAssertEqual(week.emergencyCount, 0)
+        XCTAssertNil(week.resistanceRate)
+        XCTAssertEqual(week.activeDaysCount, 0)
+        XCTAssertEqual(week.daysWithinLimits, 0)
+        XCTAssertEqual(week.estimatedMinutesUsed, 0)
+        XCTAssertTrue(week.perAppBreakdown.isEmpty)
+
+        let month = MetricsCalculator.summarize(events: [], period: .month, anchorDate: anchor, calendar: cal)
+        XCTAssertEqual(month.dailySeries.count, 30)
+    }
+
+    func testSummarizesEventsAcrossMonthBoundaryRespectsLimitsAndPrefersMeasuredMinutes() {
+        let cal = Self.utcCalendar()
+        // Anchor: Jan 3, 2027 -> 7d window covers Dec 28, 2026 .. Jan 3, 2027
+        let anchor = Self.utcDate(year: 2027, month: 1, day: 3)
+        let dec27Outside = Self.utcDate(year: 2026, month: 12, day: 27)
+        let dec29 = Self.utcDate(year: 2026, month: 12, day: 29)
+        let jan02 = Self.utcDate(year: 2027, month: 1, day: 2)
+        let jan03 = Self.utcDate(year: 2027, month: 1, day: 3)
+
+        func ev(
+            date: Date,
+            passKey: String,
+            appName: String,
+            kind: UsageEventKind,
+            passMinutes: Int? = nil,
+            measuredSeconds: Int? = nil
+        ) -> UsageEvent {
+            UsageEvent(
+                timestamp: date,
+                dayKey: UsageLogStore.dayKey(for: date, calendar: cal),
+                passKey: passKey,
+                appName: appName,
+                kind: kind,
+                holdSecondsWaited: 10,
+                passMinutesGranted: passMinutes,
+                measuredDurationSeconds: measuredSeconds
+            )
+        }
+
+        let events: [UsageEvent] = [
+            // Outside window (should be ignored)
+            ev(date: dec27Outside, passKey: "binance", appName: "Binance", kind: .entered, passMinutes: 5),
+            // Dec 29: 2 resisted (1 blockedByCap + 1 resisted), 1 entered with measured 180s (3 min) -> within limits
+            ev(date: dec29, passKey: "binance", appName: "Binance", kind: .resisted),
+            ev(date: dec29, passKey: "binance", appName: "Binance", kind: .blockedByCap),
+            ev(date: dec29, passKey: "binance", appName: "Binance", kind: .entered, passMinutes: 5, measuredSeconds: 180),
+            // Jan 2: 1 blockedBySchedule -> within limits
+            ev(date: jan02, passKey: "instagram", appName: "Instagram", kind: .blockedBySchedule),
+            // Jan 3: 1 emergencyEntered (5 min pass, no measured seconds -> 5 min) -> NOT within limits
+            ev(date: jan03, passKey: "instagram", appName: "Instagram", kind: .emergencyEntered, passMinutes: 5),
+        ]
+
+        let summary = MetricsCalculator.summarize(events: events, period: .week, anchorDate: anchor, calendar: cal)
+
+        XCTAssertEqual(summary.dailySeries.count, 7)
+        XCTAssertEqual(summary.dailySeries.first?.dayKey, "2026-12-28")
+        XCTAssertEqual(summary.dailySeries.last?.dayKey, "2027-01-03")
+
+        XCTAssertEqual(summary.resistedCount, 3)
+        XCTAssertEqual(summary.enteredCount, 2)
+        XCTAssertEqual(summary.emergencyCount, 1)
+        XCTAssertEqual(summary.resistanceRate ?? -1, 0.6, accuracy: 0.0001)
+        XCTAssertEqual(summary.activeDaysCount, 3)
+        XCTAssertEqual(summary.daysWithinLimits, 2)
+        XCTAssertEqual(summary.estimatedMinutesUsed, 8) // 3 min measured + 5 min pass fallback
+
+        // Per-app sorted descending by total attempts: Binance (3) before Instagram (2)
+        XCTAssertEqual(summary.perAppBreakdown.map(\.passKey), ["binance", "instagram"])
+        XCTAssertEqual(summary.perAppBreakdown[0].resisted, 2)
+        XCTAssertEqual(summary.perAppBreakdown[0].entered, 1)
+        XCTAssertEqual(summary.perAppBreakdown[0].estimatedMinutesUsed, 3)
+        XCTAssertEqual(summary.perAppBreakdown[1].resisted, 1)
+        XCTAssertEqual(summary.perAppBreakdown[1].entered, 1)
+        XCTAssertEqual(summary.perAppBreakdown[1].emergencyCount, 1)
+        XCTAssertEqual(summary.perAppBreakdown[1].estimatedMinutesUsed, 5)
+    }
+}
