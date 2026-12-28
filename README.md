@@ -1,23 +1,24 @@
-# screen-friction
+# screen-friction (v2 — Threshold Suite)
 
-App nativa personal para iOS (**Swift + SwiftUI + iOS 26 `AppIntents`**) que agrega una pausa consciente de **10 segundos** con estética editorial inspirada en *Threshold* antes de abrir apps distractoras (como Binance), con pases temporales de **5 minutos** almacenados en `UserDefaults` y hápticos nativos.
+App nativa personal para iOS (**Swift 6 + SwiftUI + iOS 26 `AppIntents` + `Swift Charts`**) inspirada en *Threshold* para agregar pausas conscientes, límites diarios de ingresos, grupos compartidos, horarios protegidos, avisos locales y métricas semanales/mensuales — todo configurable desde la app por **\$0/año** desde Linux usando runners gratuitos `macos-latest` de GitHub Actions y sideloading por USB con `iloader`.
 
-Compilada por **$0/año** desde Linux usando runners gratuitos `macos-latest` de GitHub Actions y sideloaded por USB con `iloader` / SideStore.
+## Funcionalidades principales
 
-## Cómo funciona
-
-- **Intercepción sin flash de Shortcuts:** expone `Check Friction` (`.background` + `.foreground(.dynamic)`) y el par atómico `Has Active Pass` (`.background`) + `Open Friction Screen` (`.foreground(.immediate)`) para responder en ~1 ms cuando ya hay un pase activo o abrir directo la pausa cuando venció.
-- **Pausa de 10 s (estética Threshold):** lienzo `#11120E`, tarjeta tipo ticket con muescas y perforación, emblema split-circle animado, contador serif nativo (`New York`), CTA primario *"No entrar"* (minimiza directo al Home Screen) y acción secundaria *"Entrar a \<App\> (5 min) →"* (guarda pase y abre Binance vía Universal Link con fallback a `ScreenFrictionReturn`).
-- **Pantalla Home minimalista:** al abrir la app manualmente muestra los pases activos con cuenta regresiva en vivo, botón **Revocar** y **Probar pausa** (modo preview).
+- **Reglas por app y grupos compartidos:** configurá desde la pestaña **Reglas** apps del catálogo o personalizadas con pausa base (`HOLD`), duración de pase (`PASS`), cupo diario de ingresos, enlace directo de retorno y grupos compartidos (ej. *Redes*: 5 ingresos compartidos entre varias apps).
+- **Fricción progresiva + comportamiento al agotar el cupo:** cada ingreso del día escala la pausa hasta un tope configurable (`base + incremento * ingresosHoy`), y al agotar el cupo elige entre **Bloqueo total hasta mañana** o **Pase de emergencia** (espera extendida).
+- **Horarios protegidos (Schedules):** franjas configurables por días de la semana (con soporte de horarios nocturnos que cruzan medianoche, ej. `23:00 → 07:00`) en modo **Bloqueo total** o **Pausa estricta**.
+- **Aviso local tras X minutos:** notifica localmente (`UNUserNotificationCenter`) cuando superás tu tiempo configurado en una app; con el intent opcional **`End App Session`** (`When [Apps] is Closed`) cancela el aviso al salir y registra tiempo real de sesión manteniendo vivo el pase.
+- **Métricas semanales y mensuales (`Swift Charts`):** vista **Semana (7d)** / **Mes (30d)** con impulsos frenados vs ingresos, tasa de resistencia %, días respetados, tiempo estimado, gráfico diario apilado y desglose por app.
+- **Un único Shortcut en iOS 27:** conectá `When [Apps] is Opened` → `Get Current App` → `Check Friction` y gestioná toda la configuración desde adentro de ScreenFriction.
 
 ## Estructura del proyecto
 
-- `project.yml` — definición XcodeGen para generar `ScreenFriction.xcodeproj` (iOS 26.0, Swift 6.0).
-- `ScreenFriction/Core/` — lógica pura de dominio (`AppNameSanitizer`, `PassStore`, `CountdownModel`, `Haptics`, `AppExitCoordinator`, `FrictionRouter`).
-- `ScreenFriction/Intents/` — `AppIntents` (`CheckFrictionIntent`, `HasActivePassIntent`, `OpenFrictionScreenIntent`, `ScreenFrictionShortcuts`).
-- `ScreenFriction/UI/` — vistas SwiftUI (`Theme`, `ThresholdEmblem`, `TicketCard`, `PauseView`, `HomeView`).
-- `ScreenFrictionTests/` — suite `XCTest` ejecutada en simulador iOS en CI.
-- `.github/workflows/build-ipa.yml` — genera el proyecto con `xcodegen`, corre `xcodebuild test`, compila el `.app` Release sin firma y publica `ScreenFriction.ipa`.
+- `project.yml` — definición XcodeGen (`iOS 26.0`, Swift `6.0`, iPhone-only portrait, `v2.0.0`).
+- `ScreenFriction/Core/` — `DomainModels`, `AppNameSanitizer`, `AppLaunchCatalog`, `ConfigStore`, `UsageLogStore`, `PassStore`, `PolicyEngine`, `MetricsCalculator`, `CountdownModel`, `OvertimeNotificationManager`, `Haptics`, `AppExitCoordinator`, `FrictionRouter`.
+- `ScreenFriction/Intents/` — `CheckFrictionIntent`, `HasActivePassIntent`, `OpenFrictionScreenIntent`, `EndAppSessionIntent`, `ScreenFrictionShortcuts`.
+- `ScreenFriction/UI/` — `Theme`, `ThresholdEmblem`, `TicketCard`, `PauseView`, `MainTabView`, `TodayView`, `RulesView`, `AppRuleEditorView`, `GroupEditorView`, `ScheduleEditorView`, `MetricsView`.
+- `ScreenFrictionTests/` — suite `XCTest` ejecutada en simulador iOS 26 en CI.
+- `.github/workflows/build-ipa.yml` — genera el proyecto con `xcodegen`, corre `xcodebuild test`, compila el `.app` Release sin firma, verifica `Info.plist` + `Metadata.appintents/` y publica `ScreenFriction.ipa`.
 
 ## Instalación y configuración en iPhone
 

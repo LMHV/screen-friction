@@ -1,62 +1,58 @@
-# Guía de instalación en iPhone (`.ipa` nativo + Shortcuts iOS 27)
+# Guía de instalación en iPhone — ScreenFriction v2 (`.ipa` + Shortcuts iOS 27)
 
-Esta guía instala **ScreenFriction** (app nativa SwiftUI con `AppIntents`) compilada gratis en GitHub Actions (`$0/año`) y firmada con tu cuenta Apple gratuita desde Linux con **`iloader`**.
+ScreenFriction v2 es una app nativa SwiftUI (`$0/año`, compilada en GitHub Actions y firmada por USB con **`iloader`**) con reglas por app, grupos compartidos, fricción progresiva, horarios protegidos, avisos locales y métricas semanales/mensuales.
 
 ---
 
-## 1. Descargar e instalar `ScreenFriction.ipa`
+## 1. Instalar `ScreenFriction.ipa` (v2.0.0)
 
-1. Bajá el artefacto **`ScreenFriction-ipa`** desde la última corrida verde en GitHub Actions (pestaña **Actions → Build iOS IPA → Artifacts**), o desde terminal en Linux:
+1. Descargá el artefacto **`ScreenFriction-ipa`** desde GitHub Actions (**Actions → Build iOS IPA → Artifacts**) o por terminal:
    ```bash
    gh run download -R LMHV/screen-friction -n ScreenFriction-ipa -D /tmp/screen-friction-ipa
    ```
-   Eso deja `/tmp/screen-friction-ipa/ScreenFriction.ipa`.
-2. Conectá el iPhone por USB, abrí **`iloader`** (`~/Applications/iloader-linux-amd64.AppImage`), elegí `/tmp/screen-friction-ipa/ScreenFriction.ipa` e instalalo.
-3. Si es la primera vez que usás esa app/certificado, abrí **ScreenFriction** una vez desde el Home Screen para que iOS registre sus `AppIntents` en Shortcuts.
-   - Al abrirla a mano vas a ver la pantalla minimalista Threshold con **Pases activos** y el botón **Probar pausa** para probar los 10 segundos y los hápticos en el momento.
+2. En **`iloader`** (`~/Applications/iloader-linux-amd64.AppImage`), elegí `ScreenFriction.ipa` e instalalo por USB.
+3. Abrí **ScreenFriction** una vez desde el Home Screen:
+   - En la pestaña **Reglas**, tocá **Permitir notificaciones** si querés avisos locales al superar X minutos.
+   - Agregá tus apps protegidas, grupos compartidos y horarios directamente desde **Reglas** (Binance ya viene preconfigurada).
 
 ---
 
-## 2. Configurar el Shortcut de Binance en iOS 27
+## 2. Configurar **1 único Shortcut** para todas tus apps (iOS 27)
 
-En iOS 27 los disparadores de automatización viven como encabezados arriba de un Shortcut normal.
+En iOS 27 no hace falta crear un Shortcut por cada app: **`Get Current App`** le pasa automáticamente a ScreenFriction cuál abriste.
 
-1. Abrí **Shortcuts** y editá tu Shortcut disparado por **`When [Binance] is [Opened] >`**:
-   - Verificá que esté en **`Run Immediately`** y **`Notify When Run: OFF`**.
-   - Borrá todas las acciones viejas de Scriptable / lectura de archivos en iCloud.
+1. Abrí **Shortcuts** y creá/editá tu Shortcut con disparador **`When [Binance, Instagram, X, ...] is [Opened] >`**:
+   - Seleccioná todas las apps que quieras proteger en ese mismo disparador.
+   - Verificá **`Run Immediately`** y **`Notify When Run: OFF`**.
+2. Agregá solo estas 2 acciones:
+   1. **`Get Current App`**
+   2. **`Check Friction`** → en `App Name` elegí la variable **`Current App`**
 
-### Opción 1 (recomendada — 1 sola acción)
-Agregá una única acción de **ScreenFriction**:
-- **`Check Friction`**
-  - `App Name`: `Binance`
-  - `Hold Seconds`: `10`
-  - `Pass Minutes`: `5`
+> Todas las reglas (pausa base, fricción progresiva, cupo diario, grupos, horarios, aviso de X min) se leen desde la pestaña **Reglas** de ScreenFriction. Si tildás una app nueva que todavía no agregaste, se evalúa con tus defaults globales y se auto-registra en **Reglas**.
 
-> **Cómo funciona:** si existe un pase de 5 min vigente en `UserDefaults`, `Check Friction` termina en ~1 ms en segundo plano (cero flash, cero cambio de app). Si no hay pase, pasa directo de Binance a la pantalla de pausa de 10 s sin abrir Shortcuts.
-
-### Opción 2 (respaldo 100% sin prompts)
-Si iOS 27 llegara a mostrar un cartel de confirmación al pasar a primer plano con `Check Friction`, reemplazá esa acción por estas 3 líneas (ya incluidas en el mismo `.ipa`, sin recompilar):
-1. **`Has Active Pass`** (`App Name`: `Binance`)
-2. **`If`** `Has Active Pass` **is** `No`:
-   - **`Open Friction Screen`** (`App Name`: `Binance`, `Hold Seconds`: `10`, `Pass Minutes`: `5`)
-3. **`End If`**
+### Respaldo 100% sin prompts (si iOS 27 pide confirmación al abrir)
+Reemplazá **`Check Friction`** por:
+1. **`Get Current App`**
+2. **`Has Active Pass`** (`App Name`: `Current App`)
+3. **`If`** `Has Active Pass` **is** `No`:
+   - **`Open Friction Screen`** (`App Name`: `Current App`)
+4. **`End If`**
 
 ---
 
-## 3. Volver a la app o al Home Screen
+## 3. Opcional: 2do Shortcut al cerrar apps (avisos exactos y tiempo real)
 
-- **Al tocar *"No entrar"*:** ScreenFriction dispara un háptico suave y se minimiza directo al **Home Screen** sin pasar por Shortcuts.
-- **Al tocar *"Entrar a Binance (5 min) →"*:** guarda un pase de 5 minutos en `UserDefaults` y abre **Binance directo vía Universal Link** (`https://app.binance.com/`).
-- **Respaldo para otras apps (`ScreenFrictionReturn`):** si protegés otra app que no esté en la tabla de Universal Links (o si el Universal Link falla), ScreenFriction cae automáticamente en tu Shortcut existente **`ScreenFrictionReturn`** pasándole `enter:<App>`:
-  - `If Shortcut Input is enter:<App>` → `Open <App>`
-  - `Otherwise` → `Go to Home Screen`
+Si querés que el aviso local de X minutos **se cancele automáticamente cuando salís antes** y que **Métricas** mida minutos reales de sesión:
+
+1. Creá un Shortcut con disparador **`When [mismas apps] is [Closed] >`** (`Run Immediately`, `Notify When Run: OFF`).
+2. Agregá:
+   1. **`Get Current App`**
+   2. **`End App Session`** (`App Name`: `Current App`)
+
+> `End App Session` **mantiene vivo tu pase temporal** (así cambiar a buscar un código 2FA o bloquear la pantalla no quema otro ingreso diario), cancela la notificación pendiente y acumula el tiempo real usado. Si no configurás este 2do Shortcut, todo sigue funcionando normalmente con 1 solo Shortcut.
 
 ---
 
-## 4. Probar el flujo completo
+## 4. Respaldo para abrir apps (`ScreenFrictionReturn`)
 
-1. Abrí **ScreenFriction** desde el ícono y asegurate de no tener un pase activo para Binance (si hay uno, tocá **Revocar**).
-2. Abrí **Binance** → debería aparecer directo la pantalla de pausa Threshold de 10 segundos sin flash de Shortcuts.
-3. Probá **No entrar** → vuelve al Home Screen al instante.
-4. Volvé a abrir **Binance**, esperá los 10 segundos (vas a sentir un toque háptico al llegar a `00`), y tocá **Entrar a Binance (5 min) →** → entra a Binance sin bucle infinito.
-5. Cerrá y reabrí **Binance** dentro de los 5 minutos → entra directo sin pausa.
+Al tocar **"Entrar"**, ScreenFriction intenta abrir la app usando el **Enlace directo** configurado en su regla (Universal Link `https://...` con `[.universalLinksOnly: true]` para nunca abrir Safari). Si una app no tiene enlace o no responde, cae automáticamente en tu Shortcut **`ScreenFrictionReturn`** pasándole `enter:<NombreApp>`.
