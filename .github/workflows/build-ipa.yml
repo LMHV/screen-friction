@@ -86,7 +86,7 @@ jobs:
           with open(sys.argv[1], "rb") as f:
               info = plistlib.load(f)
           assert info.get("UIDeviceFamily") == [1], f"Unexpected UIDeviceFamily: {info.get('UIDeviceFamily')}"
-          assert info.get("CFBundleShortVersionString") == "2.0.1", f"Unexpected version: {info.get('CFBundleShortVersionString')}"
+          assert info.get("CFBundleShortVersionString") == "2.1.0", f"Unexpected version: {info.get('CFBundleShortVersionString')}"
           assert info.get("UISupportedInterfaceOrientations") == ["UIInterfaceOrientationPortrait"], f"Unexpected orientations: {info.get('UISupportedInterfaceOrientations')}"
           assert info.get("LSApplicationQueriesSchemes") == ["shortcuts"], f"Unexpected schemes: {info.get('LSApplicationQueriesSchemes')}"
           print("Info.plist constraints verified:", info["UIDeviceFamily"], info["CFBundleShortVersionString"])

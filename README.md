@@ -4,7 +4,8 @@ App nativa personal para iOS (**Swift 6 + SwiftUI + iOS 26 `AppIntents` + `Swift
 
 ## Funcionalidades principales
 
-- **Reglas por app y grupos compartidos:** configurá desde la pestaña **Reglas** apps del catálogo o personalizadas con pausa base (`HOLD`), duración de pase (`PASS`), cupo diario de ingresos, enlace directo de retorno y grupos compartidos (ej. *Redes*: 5 ingresos compartidos entre varias apps).
+- **Reglas por app y grupos compartidos:** configurá desde la pestaña **Reglas** apps del catálogo (incluyendo **Binance** y **Lemon Cash** con Universal Links directos) o personalizadas con pausa base (`HOLD`), duración de pase (`PASS`), cupo diario de ingresos, enlace directo de retorno y grupos compartidos (ej. *Redes*: 5 ingresos compartidos entre varias apps).
+- **Bloqueo de configuración (Modo Estricto):** impide editar, desactivar o borrar reglas existentes por impulso mediante una **ventana semanal programada** (con soporte overnight), una **espera diferida** (5 min a 72 h con aviso local al cumplirse y activación explícita) o **ambos**; siguiendo la Regla C, mientras esté bloqueado podés seguir agregando apps, grupos (solo apps sin grupo) y horarios nuevos, o revocar pases en **Hoy**.
 - **Fricción progresiva + comportamiento al agotar el cupo:** cada ingreso del día escala la pausa hasta un tope configurable (`base + incremento * ingresosHoy`), y al agotar el cupo elige entre **Bloqueo total hasta mañana** o **Pase de emergencia** (espera extendida).
 - **Horarios protegidos (Schedules):** franjas configurables por días de la semana (con soporte de horarios nocturnos que cruzan medianoche, ej. `23:00 → 07:00`) en modo **Bloqueo total** o **Pausa estricta**.
 - **Aviso local tras X minutos:** notifica localmente (`UNUserNotificationCenter`) cuando superás tu tiempo configurado en una app; con el intent opcional **`End App Session`** (`When [Apps] is Closed`) cancela el aviso al salir y registra tiempo real de sesión manteniendo vivo el pase.
@@ -13,10 +14,10 @@ App nativa personal para iOS (**Swift 6 + SwiftUI + iOS 26 `AppIntents` + `Swift
 
 ## Estructura del proyecto
 
-- `project.yml` — definición XcodeGen (`iOS 26.0`, Swift `6.0`, iPhone-only portrait, `v2.0.0`).
-- `ScreenFriction/Core/` — `DomainModels`, `AppNameSanitizer`, `AppLaunchCatalog`, `ConfigStore`, `UsageLogStore`, `PassStore`, `PolicyEngine`, `MetricsCalculator`, `CountdownModel`, `OvertimeNotificationManager`, `Haptics`, `AppExitCoordinator`, `FrictionRouter`.
+- `project.yml` — definición XcodeGen (`iOS 26.0`, Swift `6.0`, iPhone-only portrait, `v2.1.0`).
+- `ScreenFriction/Core/` — `DomainModels`, `AppNameSanitizer`, `AppLaunchCatalog`, `ConfigStore`, `UsageLogStore`, `PassStore`, `PolicyEngine`, `SettingsLockEngine`, `MetricsCalculator`, `CountdownModel`, `OvertimeNotificationManager`, `Haptics`, `AppExitCoordinator`, `FrictionRouter`.
 - `ScreenFriction/Intents/` — `CheckFrictionIntent`, `HasActivePassIntent`, `OpenFrictionScreenIntent`, `EndAppSessionIntent`, `ScreenFrictionShortcuts`.
-- `ScreenFriction/UI/` — `Theme`, `ThresholdEmblem`, `TicketCard`, `PauseView`, `MainTabView`, `TodayView`, `RulesView`, `AppRuleEditorView`, `GroupEditorView`, `ScheduleEditorView`, `MetricsView`.
+- `ScreenFriction/UI/` — `Theme`, `ThresholdEmblem`, `TicketCard`, `PauseView`, `MainTabView`, `TodayView`, `RulesView`, `AppRuleEditorView`, `GroupEditorView`, `ScheduleEditorView`, `SettingsLockEditorView`, `MetricsView`.
 - `ScreenFrictionTests/` — suite `XCTest` ejecutada en simulador iOS 26 en CI.
 - `.github/workflows/build-ipa.yml` — genera el proyecto con `xcodegen`, corre `xcodebuild test`, compila el `.app` Release sin firma, verifica `Info.plist` + `Metadata.appintents/` y publica `ScreenFriction.ipa`.
 
