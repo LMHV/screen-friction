@@ -23,6 +23,8 @@ public struct AppRuleEditorView: View {
     @State private var overtimeAlertEnabled: Bool
     @State private var overtimeAlertMinutes: Int
     @State private var launchURLString: String
+    @State private var presetSelectedName: String?
+    @State private var presetFilledURL: String?
 
     public init(
         existingRule: AppRule?,
@@ -71,8 +73,17 @@ public struct AppRuleEditorView: View {
         AppLaunchCatalog.presets.filter { !existingPassKeys.contains($0.id) }
     }
 
+    private var hasValidName: Bool {
+        displayName.unicodeScalars.contains { CharacterSet.alphanumerics.contains($0) }
+    }
+
+    private var isDuplicateNewApp: Bool {
+        guard existingRule == nil, hasValidName else { return false }
+        return existingPassKeys.contains(AppNameSanitizer.passKey(for: displayName))
+    }
+
     private var canSave: Bool {
-        !displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        hasValidName && !isDuplicateNewApp
     }
 
     public var body: some View {
@@ -87,6 +98,8 @@ public struct AppRuleEditorView: View {
                                 HStack(spacing: 8) {
                                     ForEach(availablePresets) { preset in
                                         Button {
+                                            presetSelectedName = preset.displayName
+                                            presetFilledURL = preset.launchURLString ?? ""
                                             displayName = preset.displayName
                                             launchURLString = preset.launchURLString ?? ""
                                         } label: {
@@ -121,6 +134,12 @@ public struct AppRuleEditorView: View {
                         TextField("Nombre (como figura en iOS)", text: $displayName)
                             .textInputAutocapitalization(.words)
                             .autocorrectionDisabled()
+
+                        if isDuplicateNewApp {
+                            Text("Ya existe una regla para esta app. Editala desde la lista.")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(ThresholdTheme.accentTerracotta)
+                        }
 
                         Toggle("Protección activa", isOn: $isEnabled)
                             .tint(ThresholdTheme.accentSage)
@@ -238,6 +257,17 @@ public struct AppRuleEditorView: View {
             .onChange(of: baseHoldSeconds) { _, newValue in
                 if maxHoldSeconds < newValue {
                     maxHoldSeconds = newValue
+                }
+            }
+            .onChange(of: displayName) { _, newName in
+                if let presetName = presetSelectedName,
+                   newName != presetName,
+                   let filledURL = presetFilledURL,
+                   launchURLString == filledURL
+                {
+                    launchURLString = ""
+                    presetSelectedName = nil
+                    presetFilledURL = nil
                 }
             }
         }

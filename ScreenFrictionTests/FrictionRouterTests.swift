@@ -236,7 +236,12 @@ final class FrictionRouterTests: XCTestCase {
         let h = Self.makeHarness()
         defer { h.cleanup() }
 
-        // Enter Binance (5 min pass, 5 min = 300s overtime alert)
+        // Configure 10-min pass with 5-min (300s) overtime alert so pass stays active past 300s
+        var binance = h.configStore.load().apps[0]
+        binance.passMinutes = 10
+        binance.overtimeAlertMinutes = 5
+        h.router.saveApp(binance)
+
         let decision = h.router.evaluateAndResolve(appName: "Binance")
         _ = h.router.present(decision: decision, isPreview: false)
         await h.router.handleEnter()
@@ -250,18 +255,48 @@ final class FrictionRouterTests: XCTestCase {
 
         // Reopen silently at +150s: remaining overtime = 300 - 120 = 180s -> re-armed!
         h.clock.advance(by: 30)
+        XCTAssertTrue(h.passStore.hasActivePass(for: "Binance"))
         await h.router.handleSilentAppOpen(appName: "Binance")
         XCTAssertEqual(h.alerts.scheduled.count, 2)
         XCTAssertEqual(h.alerts.scheduled[1].afterSeconds, 180)
 
-        // Close after another 200s (total 320s >= 300s)
+        // Close after another 200s (total 320s >= 300s, total wall time 350s < 600s pass)
         h.clock.advance(by: 200)
         h.router.handleAppClosed(appName: "Binance")
 
-        // Reopen silently again: accumulated 320s >= 300s -> must NOT re-arm alert
+        // Reopen silently while pass is STILL active: accumulated 320s >= 300s -> must NOT re-arm alert
         h.clock.advance(by: 10)
+        XCTAssertTrue(h.passStore.hasActivePass(for: "Binance"))
         await h.router.handleSilentAppOpen(appName: "Binance")
         XCTAssertEqual(h.alerts.scheduled.count, 2)
+    }
+
+    @MainActor
+    func testSilentAppOpenDoesNotReArmOvertimeAlertWhenRuleDisabled() async {
+        let h = Self.makeHarness()
+        defer { h.cleanup() }
+
+        var binance = h.configStore.load().apps[0]
+        binance.passMinutes = 10
+        binance.overtimeAlertMinutes = 5
+        h.router.saveApp(binance)
+
+        let decision = h.router.evaluateAndResolve(appName: "Binance")
+        _ = h.router.present(decision: decision, isPreview: false)
+        await h.router.handleEnter()
+        XCTAssertEqual(h.alerts.scheduled.count, 1)
+
+        h.clock.advance(by: 60)
+        h.router.handleAppClosed(appName: "Binance")
+
+        // Disable rule while pass is still active
+        binance.isEnabled = false
+        h.router.saveApp(binance)
+
+        h.clock.advance(by: 10)
+        XCTAssertTrue(h.passStore.hasActivePass(for: "Binance"))
+        await h.router.handleSilentAppOpen(appName: "Binance")
+        XCTAssertEqual(h.alerts.scheduled.count, 1)
     }
 
     @MainActor

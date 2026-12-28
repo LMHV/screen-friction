@@ -17,7 +17,7 @@ public struct TodayView: View {
 
         TimelineView(.periodic(from: .now, by: 1.0)) { context in
             let passes = router.activePasses(at: context.date)
-            let activeSchedules = router.activeSchedulesNow(at: context.date)
+            let activeSchedules = PolicyEngine.activeSchedules(in: config, at: context.date)
 
             ZStack {
                 ThresholdBackdrop()

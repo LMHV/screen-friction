@@ -120,24 +120,38 @@ public final class FrictionRouter {
 
     public func evaluateAndResolve(appName: String, autoRegister: Bool = true) -> PolicyDecision {
         let now = clock()
-        let beforeCount = configStore.load().apps.count
-        if autoRegister {
-            _ = configStore.ensureAppRegistered(appName: appName)
-        }
-        let config = configStore.load()
-        if config.apps.count != beforeCount {
+        let key = AppNameSanitizer.passKey(for: appName)
+
+        var config = configStore.load()
+        var existingRule = config.apps.first(where: { $0.passKey == key })
+        if existingRule == nil, autoRegister, config.defaults.autoRegisterUnknownApps {
+            existingRule = configStore.ensureAppRegistered(appName: appName)
+            config = configStore.load()
             configRevision += 1
         }
 
-        let key = AppNameSanitizer.passKey(for: appName)
-        let hasActivePass = passStore.hasActivePass(for: appName, at: now)
-        let appEntries = usageLogStore.entriesToday(for: key, on: now)
-        let groupEntries = entriesTodayForAppGroup(passKey: key, config: config, on: now)
+        if let existingRule, !existingRule.isEnabled {
+            return .allowSilently
+        }
+
+        if passStore.hasActivePass(for: appName, at: now) {
+            return .allowSilently
+        }
+
+        let todayCounts = usageLogStore.todayEntriesByPassKey(on: now)
+        let appEntries = todayCounts[key] ?? 0
+        let groupEntries: Int
+        if let gid = existingRule?.groupID {
+            let memberKeys = config.apps.filter { $0.groupID == gid }.map(\.passKey)
+            groupEntries = memberKeys.reduce(0) { $0 + (todayCounts[$1] ?? 0) }
+        } else {
+            groupEntries = 0
+        }
 
         return PolicyEngine.evaluate(
             appName: appName,
             config: config,
-            hasActivePass: hasActivePass,
+            hasActivePass: false,
             entriesTodayForApp: appEntries,
             entriesTodayForGroup: groupEntries,
             now: now,
@@ -385,6 +399,9 @@ public final class FrictionRouter {
 
         let config = configStore.load()
         let rule = config.apps.first(where: { $0.passKey == key })
+        if let rule, !rule.isEnabled {
+            return
+        }
         let alertEnabled = rule?.overtimeAlertEnabled ?? config.defaults.overtimeAlertEnabled
         let alertMinutes = rule?.overtimeAlertMinutes ?? config.defaults.overtimeAlertMinutes
 
@@ -427,6 +444,11 @@ public final class FrictionRouter {
     public func currentConfig() -> ScreenFrictionConfig {
         _ = configRevision
         return configStore.load()
+    }
+
+    public func todayEntriesByPassKey() -> [String: Int] {
+        _ = metricsRevision
+        return usageLogStore.todayEntriesByPassKey(on: clock())
     }
 
     public func entriesToday(for passKey: String) -> Int {

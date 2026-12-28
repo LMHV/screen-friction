@@ -65,8 +65,50 @@ public final class ConfigStore: @unchecked Sendable {
         let normalized = rule.normalized()
         withLock {
             var config = loadLocked()
-            if let idx = config.apps.firstIndex(where: { $0.id == normalized.id || $0.passKey == normalized.passKey }) {
-                config.apps[idx] = normalized
+            let matchingIndices = config.apps.indices.filter {
+                config.apps[$0].id == normalized.id || config.apps[$0].passKey == normalized.passKey
+            }
+
+            if let firstIdx = matchingIndices.first {
+                let existingMatch = config.apps.first(where: { $0.id == normalized.id }) ?? config.apps[firstIdx]
+                let survivingID = existingMatch.id
+                let replacedIDs = Set(matchingIndices.map { config.apps[$0].id }).subtracting([survivingID])
+
+                let saved = AppRule(
+                    id: survivingID,
+                    displayName: normalized.displayName,
+                    passKey: normalized.passKey,
+                    isEnabled: normalized.isEnabled,
+                    groupID: normalized.groupID,
+                    baseHoldSeconds: normalized.baseHoldSeconds,
+                    progressiveStepSeconds: normalized.progressiveStepSeconds,
+                    maxHoldSeconds: normalized.maxHoldSeconds,
+                    passMinutes: normalized.passMinutes,
+                    dailyEntryLimit: normalized.dailyEntryLimit,
+                    capBehavior: normalized.capBehavior,
+                    overtimeAlertEnabled: normalized.overtimeAlertEnabled,
+                    overtimeAlertMinutes: normalized.overtimeAlertMinutes,
+                    launchURLString: normalized.launchURLString
+                ).normalized()
+
+                config.apps[firstIdx] = saved
+                for idx in matchingIndices.dropFirst().reversed() {
+                    config.apps.remove(at: idx)
+                }
+
+                if !replacedIDs.isEmpty {
+                    config.schedules = config.schedules.map { schedule in
+                        var updated = schedule
+                        if case .selection(var appIDs, let groupIDs) = updated.targetScope {
+                            if !appIDs.isDisjoint(with: replacedIDs) {
+                                appIDs.subtract(replacedIDs)
+                                appIDs.insert(survivingID)
+                                updated.targetScope = .selection(appIDs: appIDs, groupIDs: groupIDs)
+                            }
+                        }
+                        return updated
+                    }
+                }
             } else {
                 config.apps.append(normalized)
             }
@@ -80,7 +122,7 @@ public final class ConfigStore: @unchecked Sendable {
             config.apps.removeAll(where: { $0.id == id })
             config.schedules = config.schedules.map { schedule in
                 var updated = schedule
-                if case var .selection(appIDs, groupIDs) = updated.targetScope {
+                if case .selection(var appIDs, let groupIDs) = updated.targetScope {
                     appIDs.remove(id)
                     updated.targetScope = .selection(appIDs: appIDs, groupIDs: groupIDs)
                 }
@@ -121,7 +163,7 @@ public final class ConfigStore: @unchecked Sendable {
             }
             config.schedules = config.schedules.map { schedule in
                 var updated = schedule
-                if case var .selection(appIDs, groupIDs) = updated.targetScope {
+                if case .selection(let appIDs, var groupIDs) = updated.targetScope {
                     groupIDs.remove(id)
                     updated.targetScope = .selection(appIDs: appIDs, groupIDs: groupIDs)
                 }

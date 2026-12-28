@@ -154,4 +154,52 @@ final class ConfigStoreTests: XCTestCase {
         XCTAssertEqual(reloaded.apps[0].dailyEntryLimit, 2)
         XCTAssertEqual(reloaded.apps[0].capBehavior, .emergencyHold(seconds: 45))
     }
+
+    func testUpsertAppOnPassKeyCollisionPreservesScheduleTargetAndDeduplicates() {
+        let dir = Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = ConfigStore(directoryURL: dir)
+        let originalBinance = store.load().apps[0]
+        let instagram = AppRule(displayName: "Instagram", baseHoldSeconds: 10)
+        store.upsertApp(instagram)
+
+        let schedule = ProtectedSchedule(
+            name: "Trabajo",
+            isEnabled: true,
+            weekdays: ProtectedSchedule.allWeekdays,
+            startMinuteOfDay: 9 * 60,
+            endMinuteOfDay: 18 * 60,
+            targetScope: .selection(appIDs: [originalBinance.id], groupIDs: []),
+            enforcement: .hardBlock
+        )
+        store.upsertSchedule(schedule)
+
+        // Adding a brand new AppRule with a different UUID but same passKey ("binance") preserves original ID
+        let duplicateByKey = AppRule(displayName: "binance", baseHoldSeconds: 30)
+        store.upsertApp(duplicateByKey)
+
+        let afterAdd = store.load()
+        XCTAssertEqual(afterAdd.apps.count, 2)
+        XCTAssertEqual(afterAdd.apps.first(where: { $0.passKey == "binance" })?.id, originalBinance.id)
+        if case let .selection(appIDs, _) = afterAdd.schedules.first?.targetScope {
+            XCTAssertTrue(appIDs.contains(originalBinance.id))
+        } else {
+            XCTFail("Expected schedule selection preserved")
+        }
+
+        // Renaming Instagram to collide with Binance deduplicates both entries and preserves schedule targeting
+        var renamed = instagram
+        renamed.displayName = "Binance"
+        store.upsertApp(renamed)
+
+        let afterRename = store.load()
+        XCTAssertEqual(afterRename.apps.count, 1)
+        let survivingID = afterRename.apps[0].id
+        if case let .selection(appIDs, _) = afterRename.schedules.first?.targetScope {
+            XCTAssertEqual(appIDs, [survivingID])
+        } else {
+            XCTFail("Expected schedule selection rewritten to surviving app ID")
+        }
+    }
 }

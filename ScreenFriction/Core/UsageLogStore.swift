@@ -75,6 +75,17 @@ public final class UsageLogStore: @unchecked Sendable {
         }
     }
 
+    public func todayEntriesByPassKey(on date: Date? = nil) -> [String: Int] {
+        let todayKey = Self.dayKey(for: date ?? clock(), calendar: calendar)
+        return withLock {
+            var counts: [String: Int] = [:]
+            for event in loadLocked().events where event.dayKey == todayKey && event.kind.countsAsEntry {
+                counts[event.passKey, default: 0] += 1
+            }
+            return counts
+        }
+    }
+
     public func startActiveSession(passKey: String, eventID: UUID, at now: Date? = nil) {
         let key = passKey.lowercased()
         let referenceDate = now ?? clock()
@@ -123,7 +134,10 @@ public final class UsageLogStore: @unchecked Sendable {
             if let startedAt = session.segmentStartedAt {
                 let rawElapsed = referenceDate.timeIntervalSince(startedAt)
                 let clampedElapsed = min(Self.maxSessionSegmentSeconds, max(0, Int(rawElapsed)))
-                session.accumulatedSeconds += clampedElapsed
+                session.accumulatedSeconds = min(
+                    Self.maxSessionSegmentSeconds,
+                    session.accumulatedSeconds + clampedElapsed
+                )
                 session.segmentStartedAt = nil
                 state.activeSessions[key] = session
 

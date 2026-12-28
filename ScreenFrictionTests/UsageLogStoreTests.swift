@@ -96,13 +96,13 @@ final class UsageLogStoreTests: XCTestCase {
         let skewEnd = store.endActiveSessionSegment(passKey: "binance", at: t0.addingTimeInterval(250))
         XCTAssertEqual(skewEnd?.accumulatedSeconds, 210)
 
-        // 10-hour segment clamps single segment to 14_400s
+        // 10-hour segment clamps total measuredDurationSeconds to 14_400s
         _ = store.resumeActiveSessionSegment(passKey: "binance", at: t0.addingTimeInterval(400))
         let hugeEnd = store.endActiveSessionSegment(passKey: "binance", at: t0.addingTimeInterval(400 + 36_000))
-        XCTAssertEqual(hugeEnd?.accumulatedSeconds, 210 + 14_400)
+        XCTAssertEqual(hugeEnd?.accumulatedSeconds, 14_400)
 
         let updatedEvent = store.allEvents().first(where: { $0.id == entered.id })
-        XCTAssertEqual(updatedEvent?.measuredDurationSeconds, 210 + 14_400)
+        XCTAssertEqual(updatedEvent?.measuredDurationSeconds, 14_400)
 
         // Clearing active session removes it
         store.clearActiveSession(passKey: "binance")

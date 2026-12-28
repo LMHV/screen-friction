@@ -56,7 +56,7 @@ public struct GlobalRuleDefaults: Codable, Equatable, Sendable {
     }
 
     public func normalized() -> GlobalRuleDefaults {
-        let base = CountdownModel.clampSeconds(baseHoldSeconds)
+        let base = min(120, max(1, baseHoldSeconds))
         let step = min(60, max(0, progressiveStepSeconds))
         let maxHold = max(base, min(180, maxHoldSeconds))
         let pass = PassStore.clampMinutes(passMinutes)
@@ -151,7 +151,7 @@ public struct AppRule: Codable, Identifiable, Equatable, Sendable {
 
     public func normalized() -> AppRule {
         let sanitized = AppNameSanitizer.sanitize(displayName)
-        let base = CountdownModel.clampSeconds(baseHoldSeconds)
+        let base = min(120, max(1, baseHoldSeconds))
         let step = min(60, max(0, progressiveStepSeconds))
         let maxHold = max(base, min(180, maxHoldSeconds))
         let pass = PassStore.clampMinutes(passMinutes)

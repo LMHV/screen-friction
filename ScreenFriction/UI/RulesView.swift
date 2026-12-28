@@ -5,6 +5,7 @@ public struct RulesView: View {
     public let router: FrictionRouter
 
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
     @State private var activeSheet: ActiveSheet?
     @State private var notificationStatus: NotificationAuthState = .notDetermined
 
@@ -38,6 +39,7 @@ public struct RulesView: View {
         let _ = router.configRevision
         let _ = router.metricsRevision
         let config = router.currentConfig()
+        let todayCounts = router.todayEntriesByPassKey()
 
         NavigationStack {
             ZStack {
@@ -45,8 +47,8 @@ public struct RulesView: View {
 
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 26) {
-                        appsSection(config: config)
-                        groupsSection(config: config)
+                        appsSection(config: config, todayCounts: todayCounts)
+                        groupsSection(config: config, todayCounts: todayCounts)
                         schedulesSection(config: config)
                         defaultsAndAlertsSection(config: config)
                     }
@@ -61,6 +63,13 @@ public struct RulesView: View {
             .task {
                 notificationStatus = await router.notificationAuthStatus()
             }
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .active {
+                    Task {
+                        notificationStatus = await router.notificationAuthStatus()
+                    }
+                }
+            }
             .sheet(item: $activeSheet) { sheet in
                 sheetContent(for: sheet, config: router.currentConfig())
             }
@@ -69,7 +78,7 @@ public struct RulesView: View {
 
     // MARK: - Sections
 
-    private func appsSection(config: ScreenFrictionConfig) -> some View {
+    private func appsSection(config: ScreenFrictionConfig, todayCounts: [String: Int]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             ThresholdSectionHeader("Apps protegidas", actionTitle: "+ Agregar") {
                 activeSheet = .addApp
@@ -84,15 +93,14 @@ public struct RulesView: View {
             } else {
                 VStack(spacing: 10) {
                     ForEach(config.apps) { app in
-                        appRow(app: app, groups: config.groups)
+                        appRow(app: app, groups: config.groups, usedToday: todayCounts[app.passKey] ?? 0)
                     }
                 }
             }
         }
     }
 
-    private func appRow(app: AppRule, groups: [AppGroup]) -> some View {
-        let usedToday = router.entriesToday(for: app.passKey)
+    private func appRow(app: AppRule, groups: [AppGroup], usedToday: Int) -> some View {
         let groupName = app.groupID.flatMap { gid in groups.first(where: { $0.id == gid })?.name }
 
         return ThresholdCardSurface {
@@ -153,7 +161,7 @@ public struct RulesView: View {
         return parts.joined(separator: " · ")
     }
 
-    private func groupsSection(config: ScreenFrictionConfig) -> some View {
+    private func groupsSection(config: ScreenFrictionConfig, todayCounts: [String: Int]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             ThresholdSectionHeader("Grupos compartidos", actionTitle: "+ Nuevo") {
                 activeSheet = .addGroup
@@ -169,7 +177,7 @@ public struct RulesView: View {
                 VStack(spacing: 10) {
                     ForEach(config.groups) { group in
                         let members = config.apps.filter { $0.groupID == group.id }
-                        let used = router.entriesToday(forGroup: group.id)
+                        let used = members.reduce(0) { $0 + (todayCounts[$1.passKey] ?? 0) }
 
                         ThresholdCardSurface {
                             Button {
