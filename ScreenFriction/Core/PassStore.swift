@@ -37,7 +37,7 @@ public final class PassStore: @unchecked Sendable {
     private struct StoredPass: Codable {
         let displayName: String
         let expiresAt: TimeInterval
-        let cooldownMinutes: Int
+        var cooldownMinutes: Int
 
         private enum CodingKeys: String, CodingKey {
             case displayName
@@ -184,6 +184,30 @@ public final class PassStore: @unchecked Sendable {
         }
     }
 
+    /// Starts (or refreshes) a standalone cooldown window starting at `now` (e.g. when a live app
+    /// session closes after its pass already expired).
+    public func startCooldown(
+        for appName: String,
+        minutes: Int,
+        at now: Date? = nil
+    ) {
+        let clampedCooldown = GlobalRuleDefaults.clampCooldownMinutes(minutes)
+        guard clampedCooldown > 0 else { return }
+        let referenceDate = now ?? clock()
+        let sanitizedName = AppNameSanitizer.sanitize(appName)
+        let key = AppNameSanitizer.passKey(for: sanitizedName)
+        let endsAt = referenceDate.addingTimeInterval(TimeInterval(clampedCooldown * 60))
+
+        withLock {
+            var cooldowns = loadCooldownMapLocked()
+            cooldowns[key] = StoredCooldown(
+                displayName: sanitizedName,
+                endsAt: endsAt.timeIntervalSince1970
+            )
+            saveCooldownMapLocked(cooldowns)
+        }
+    }
+
     public func revokePass(for appName: String, at now: Date? = nil) {
         revokePass(key: AppNameSanitizer.passKey(for: appName), at: now)
     }
@@ -201,12 +225,17 @@ public final class PassStore: @unchecked Sendable {
             saveMapLocked(map)
 
             if removed.cooldownMinutes > 0, removed.expiresAt > referenceTime {
-                let cooldownSeconds = TimeInterval(removed.cooldownMinutes * 60)
+                let candidateEnd = referenceTime + TimeInterval(removed.cooldownMinutes * 60)
                 var cooldowns = loadCooldownMapLocked()
-                cooldowns[normalizedKey] = StoredCooldown(
-                    displayName: removed.displayName,
-                    endsAt: referenceTime + cooldownSeconds
-                )
+                let effectiveEnd = cooldowns[normalizedKey].map { min($0.endsAt, candidateEnd) } ?? candidateEnd
+                if effectiveEnd > referenceTime {
+                    cooldowns[normalizedKey] = StoredCooldown(
+                        displayName: removed.displayName,
+                        endsAt: effectiveEnd
+                    )
+                } else {
+                    cooldowns.removeValue(forKey: normalizedKey)
+                }
                 saveCooldownMapLocked(cooldowns)
             }
         }
@@ -225,10 +254,16 @@ public final class PassStore: @unchecked Sendable {
             var cooldowns = loadCooldownMapLocked()
             var cooldownsChanged = false
             for (key, entry) in map where entry.cooldownMinutes > 0 && entry.expiresAt > referenceTime {
-                cooldowns[key] = StoredCooldown(
-                    displayName: entry.displayName,
-                    endsAt: referenceTime + TimeInterval(entry.cooldownMinutes * 60)
-                )
+                let candidateEnd = referenceTime + TimeInterval(entry.cooldownMinutes * 60)
+                let effectiveEnd = cooldowns[key].map { min($0.endsAt, candidateEnd) } ?? candidateEnd
+                if effectiveEnd > referenceTime {
+                    cooldowns[key] = StoredCooldown(
+                        displayName: entry.displayName,
+                        endsAt: effectiveEnd
+                    )
+                } else {
+                    cooldowns.removeValue(forKey: key)
+                }
                 cooldownsChanged = true
             }
             if cooldownsChanged {
@@ -337,12 +372,33 @@ public final class PassStore: @unchecked Sendable {
             if cooldowns.removeValue(forKey: normalizedKey) != nil {
                 saveCooldownMapLocked(cooldowns)
             }
+
+            var passes = loadMapLocked()
+            if var pass = passes[normalizedKey], pass.cooldownMinutes > 0 {
+                pass.cooldownMinutes = 0
+                passes[normalizedKey] = pass
+                saveMapLocked(passes)
+            }
         }
     }
 
-    public func clearAllCooldowns() {
+    @discardableResult
+    public func clearAllCooldowns() -> [String] {
         withLock {
+            let existingKeys = Array(loadCooldownMapLocked().keys)
             saveCooldownMapLocked([:])
+
+            var passes = loadMapLocked()
+            var passesChanged = false
+            for (key, var pass) in passes where pass.cooldownMinutes > 0 {
+                pass.cooldownMinutes = 0
+                passes[key] = pass
+                passesChanged = true
+            }
+            if passesChanged {
+                saveMapLocked(passes)
+            }
+            return existingKeys
         }
     }
 

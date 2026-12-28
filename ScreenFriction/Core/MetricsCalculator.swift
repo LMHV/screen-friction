@@ -350,13 +350,11 @@ public enum MetricsCalculator: Sendable {
         calendar: Calendar = .current
     ) -> StreakSummary {
         let todayStart = calendar.startOfDay(for: today)
-        let todayKey = UsageLogStore.dayKey(for: todayStart, calendar: calendar)
         let byDay = aggregateByDay(events: events)
 
         guard let firstDay = earliestTrackedDay(
             dayKeys: byDay.keys,
             todayStart: todayStart,
-            todayKey: todayKey,
             calendar: calendar
         ) else {
             return StreakSummary(
@@ -409,7 +407,6 @@ public enum MetricsCalculator: Sendable {
         let firstTrackedDay = earliestTrackedDay(
             dayKeys: byDay.keys,
             todayStart: todayStart,
-            todayKey: todayKey,
             calendar: calendar
         )
 
@@ -511,23 +508,26 @@ public enum MetricsCalculator: Sendable {
     private static func earliestTrackedDay(
         dayKeys: Dictionary<String, DayAccumulator>.Keys,
         todayStart: Date,
-        todayKey: String,
         calendar: Calendar
     ) -> Date? {
-        let earliestKey = dayKeys
-            .filter { $0 <= todayKey }
+        let parsedEarliest = dayKeys
+            .compactMap { key -> Date? in
+                guard let parsed = date(fromDayKey: key, calendar: calendar) else {
+                    return nil
+                }
+                let start = calendar.startOfDay(for: parsed)
+                return start <= todayStart ? start : nil
+            }
             .min()
-        guard let earliestKey,
-              let parsed = date(fromDayKey: earliestKey, calendar: calendar)
-        else {
+        guard let parsedEarliest else {
             return nil
         }
         let retentionFloor = calendar.date(
             byAdding: .day,
             value: -UsageLogStore.maxRetentionDays,
             to: todayStart
-        ) ?? parsed
-        return max(calendar.startOfDay(for: parsed), calendar.startOfDay(for: retentionFloor))
+        ) ?? parsedEarliest
+        return max(parsedEarliest, calendar.startOfDay(for: retentionFloor))
     }
 
     private static func date(fromDayKey key: String, calendar: Calendar) -> Date? {

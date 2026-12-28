@@ -11,6 +11,9 @@ public struct MonthlyCalendarCard: View {
 
     private static let weekdayLabels = ["L", "M", "X", "J", "V", "S", "D"]
     private static let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 7)
+    private static let esARLocale = Locale(identifier: "es_AR")
+    private static let monthTitleFormat = Date.FormatStyle(locale: esARLocale).month(.wide).year()
+    private static let shortDayFormat = Date.FormatStyle(locale: esARLocale).day().month(.abbreviated)
 
     public init(
         calendarData: MonthlyCalendarData,
@@ -215,6 +218,7 @@ public struct MonthlyCalendarCard: View {
         .buttonStyle(.plain)
         .disabled(!isInteractive)
         .accessibilityLabel(accessibilityLabel(for: day))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityHint(isInteractive ? "Tocá para ver el detalle del día." : "")
     }
 
@@ -358,16 +362,12 @@ public struct MonthlyCalendarCard: View {
     }
 
     private func formattedMonthTitle(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "es_AR")
-        formatter.dateFormat = "LLLL yyyy"
-        return formatter.string(from: date).capitalized(with: formatter.locale)
+        let raw = date.formatted(Self.monthTitleFormat)
+        guard let first = raw.first else { return raw }
+        return String(first).uppercased(with: Self.esARLocale) + raw.dropFirst()
     }
 
     private func formattedShortDay(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "es_AR")
-        formatter.dateFormat = "d MMM"
-        return formatter.string(from: date)
+        date.formatted(Self.shortDayFormat)
     }
 }

@@ -367,6 +367,10 @@ public final class OvertimeNotificationManager: OvertimeAlertScheduling {
 public final class ScreenFrictionNotificationDelegate: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
     public static let shared = ScreenFrictionNotificationDelegate()
 
+    private struct SendableBox<Value>: @unchecked Sendable {
+        let value: Value
+    }
+
     private override init() {
         super.init()
     }
@@ -376,7 +380,7 @@ public final class ScreenFrictionNotificationDelegate: NSObject, UNUserNotificat
         let endSessionAction = UNNotificationAction(
             identifier: OvertimeNotificationManager.endSessionActionIdentifier,
             title: "Salir y cerrar pase",
-            options: []
+            options: [.foreground]
         )
         let snoozeAction = UNNotificationAction(
             identifier: OvertimeNotificationManager.snoozeActionIdentifier,
@@ -395,37 +399,41 @@ public final class ScreenFrictionNotificationDelegate: NSObject, UNUserNotificat
 
     public nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .list, .sound])
     }
 
     public nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse
-    ) async {
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
         let userInfo = response.notification.request.content.userInfo
         let passKey = userInfo["passKey"] as? String
         let appName = userInfo["appName"] as? String
         let actionID = response.actionIdentifier
+        let completionBox = SendableBox(value: completionHandler)
 
-        switch actionID {
-        case OvertimeNotificationManager.endSessionActionIdentifier:
-            if let passKey {
-                await MainActor.run {
+        Task { @MainActor in
+            switch actionID {
+            case OvertimeNotificationManager.endSessionActionIdentifier:
+                if let passKey {
                     FrictionRouter.shared.handleNotificationEndSession(passKey: passKey)
                 }
+            case OvertimeNotificationManager.snoozeActionIdentifier:
+                if let passKey, let appName {
+                    await FrictionRouter.shared.handleNotificationSnooze(
+                        appName: appName,
+                        passKey: passKey,
+                        minutes: 5
+                    )
+                }
+            default:
+                break
             }
-        case OvertimeNotificationManager.snoozeActionIdentifier:
-            if let passKey, let appName {
-                await FrictionRouter.shared.handleNotificationSnooze(
-                    appName: appName,
-                    passKey: passKey,
-                    minutes: 5
-                )
-            }
-        default:
-            break
+            completionBox.value()
         }
     }
 }

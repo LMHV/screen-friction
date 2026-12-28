@@ -9,6 +9,7 @@ public struct SettingsView: View {
     @State private var activeSheet: ActiveSheet?
     @State private var notificationDiagnostics = NotificationDiagnostics(authState: .notDetermined)
     @State private var testNotificationFeedback: String?
+    @State private var testFeedbackToken = UUID()
     @State private var activeResetAlert: ResetAlert?
 
     private enum ResetAlert: Equatable {
@@ -72,6 +73,8 @@ public struct SettingsView: View {
                     Task {
                         notificationDiagnostics = await router.notificationDiagnostics()
                     }
+                } else {
+                    testNotificationFeedback = nil
                 }
             }
             .sheet(item: $activeSheet) { sheet in
@@ -106,7 +109,7 @@ public struct SettingsView: View {
             } message: { alert in
                 switch alert {
                 case .confirm:
-                    Text("Se borrará todo el historial de métricas y se revocarán los pases activos. Tus apps, grupos, horarios y configuración quedan intactos.")
+                    Text("Se borrará todo el historial de métricas y se limpiarán los pases y enfriamientos activos. Tus apps, grupos, horarios y configuración quedan intactos.")
                 case .blocked:
                     Text("El bloqueo se activó antes de restablecer los datos.")
                 }
@@ -504,11 +507,23 @@ public struct SettingsView: View {
 
                         VStack(alignment: .leading, spacing: 8) {
                             Button("Probar aviso en 3 s") {
+                                let token = UUID()
+                                testFeedbackToken = token
                                 Task {
                                     let sent = await router.sendTestNotification(afterSeconds: 3)
-                                    testNotificationFeedback = sent
-                                        ? "Aviso programado: en 3 s aparece arriba de la pantalla."
-                                        : "No se pudo programar el aviso."
+                                    let bannersOff = !notificationDiagnostics.bannersEnabled
+                                        || notificationDiagnostics.bannerStyle == .none
+                                    if sent {
+                                        testNotificationFeedback = bannersOff
+                                            ? "Aviso programado en 3 s (activá «Tiras» en Ajustes de iOS para verlo encima)."
+                                            : "Aviso programado: en 3 s aparece arriba de la pantalla."
+                                    } else {
+                                        testNotificationFeedback = "No se pudo programar el aviso."
+                                    }
+                                    try? await Task.sleep(for: .seconds(6))
+                                    if testFeedbackToken == token {
+                                        testNotificationFeedback = nil
+                                    }
                                 }
                             }
                             .buttonStyle(OchreGhostButtonStyle(isEnabled: true))
@@ -556,7 +571,7 @@ public struct SettingsView: View {
                             Text("Restablecer datos")
                                 .font(.system(size: 14.5, weight: .semibold))
                                 .foregroundStyle(canModify ? ThresholdTheme.inkPrimary : ThresholdTheme.inkMuted)
-                            Text("Borra métricas y pases activos. Tus reglas quedan intactas.")
+                            Text("Borra métricas, pases y enfriamientos activos. Tus reglas quedan intactas.")
                                 .font(.system(size: 12))
                                 .foregroundStyle(ThresholdTheme.inkSecondary)
                         }
@@ -654,7 +669,7 @@ public struct SettingsView: View {
         case .denied:
             ThresholdPill("Bloqueadas", tint: ThresholdTheme.accentTerracotta)
         case .authorized:
-            if !notificationDiagnostics.bannersEnabled {
+            if !notificationDiagnostics.bannersEnabled || notificationDiagnostics.bannerStyle == .none {
                 ThresholdPill("Sin tiras", tint: ThresholdTheme.accentTerracotta)
             } else if notificationDiagnostics.bannerStyle == .persistent {
                 ThresholdPill("Tira fija", tint: ThresholdTheme.accentSage)
@@ -667,7 +682,7 @@ public struct SettingsView: View {
     }
 
     private var notificationVisibilityGuide: some View {
-        let bannersOff = !notificationDiagnostics.bannersEnabled
+        let bannersOff = !notificationDiagnostics.bannersEnabled || notificationDiagnostics.bannerStyle == .none
         let tint = bannersOff ? ThresholdTheme.accentTerracotta : ThresholdTheme.accentOchre
         let title = bannersOff
             ? "Tiras desactivadas en iOS"

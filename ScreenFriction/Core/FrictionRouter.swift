@@ -89,6 +89,11 @@ public final class FrictionRouter {
     public private(set) var configRevision: Int = 0
     public private(set) var metricsRevision: Int = 0
 
+    private struct BreathingCueKey: Equatable {
+        let sessionID: UUID
+        let phaseIndex: Int
+    }
+
     private let passStore: PassStore
     private let configStore: ConfigStore
     private let usageLogStore: UsageLogStore
@@ -97,8 +102,8 @@ public final class FrictionRouter {
     private let overtimeAlerts: any OvertimeAlertScheduling
     private let clock: @Sendable () -> Date
     private let calendar: Calendar
-    private var readyHapticSessionID: UUID?
-    private var lastBreathingCueKey: (sessionID: UUID, phaseIndex: Int)?
+    @ObservationIgnored private var readyHapticSessionID: UUID?
+    @ObservationIgnored private var lastBreathingCueKey: BreathingCueKey?
 
     public init(
         passStore: PassStore = .shared,
@@ -295,7 +300,7 @@ public final class FrictionRouter {
         {
             return
         }
-        lastBreathingCueKey = (sessionID: sessionID, phaseIndex: phaseIndex)
+        lastBreathingCueKey = BreathingCueKey(sessionID: sessionID, phaseIndex: phaseIndex)
         haptics.playBreathingCue(for: phase)
     }
 
@@ -466,12 +471,31 @@ public final class FrictionRouter {
     }
 
     /// Called by `EndAppSessionIntent` (`When [Apps] is Closed`): keeps pass alive, cancels alert,
-    /// accumulates duration, and anchors any post-pass cooldown to this close timestamp.
+    /// accumulates duration, and anchors any post-pass cooldown to this close timestamp (including
+    /// starting a fresh cooldown if a live session stayed open past pass expiry).
     public func handleAppClosed(appName: String) {
         let now = clock()
         let key = AppNameSanitizer.passKey(for: appName)
         overtimeAlerts.cancelOvertimeAlert(passKey: key)
-        passStore.adjustCooldownOnEarlyClose(for: appName, at: now)
+
+        let hadActivePass = passStore.hasActivePass(for: appName, at: now)
+        let hadOpenSegment = usageLogStore.activeSession(for: key)?.segmentStartedAt != nil
+
+        if hadActivePass {
+            passStore.adjustCooldownOnEarlyClose(for: appName, at: now)
+        } else if hadOpenSegment {
+            let config = configStore.load()
+            let rule = config.apps.first(where: { $0.passKey == key })?.normalized()
+            if rule?.isEnabled != false {
+                let cooldownMinutes = rule?.cooldownMinutes ?? config.defaults.normalized().cooldownMinutes
+                if cooldownMinutes > 0 {
+                    let displayName = rule?.displayName ?? AppNameSanitizer.sanitize(appName)
+                    passStore.startCooldown(for: displayName, minutes: cooldownMinutes, at: now)
+                    passesRevision += 1
+                }
+            }
+        }
+
         if usageLogStore.endActiveSessionSegment(passKey: key, at: now) != nil {
             metricsRevision += 1
         }
@@ -553,8 +577,13 @@ public final class FrictionRouter {
         guard canModifyExistingRules() else { return false }
         let sessionKeys = usageLogStore.resetAll()
         let passKeys = passStore.revokeAllPasses(at: clock())
-        passStore.clearAllCooldowns()
-        for key in Set(sessionKeys).union(passKeys) {
+        let cooldownKeys = passStore.clearAllCooldowns()
+        let configuredKeys = configStore.load().apps.map(\.passKey)
+        let allKeys = Set(sessionKeys)
+            .union(passKeys)
+            .union(cooldownKeys)
+            .union(configuredKeys)
+        for key in allKeys {
             overtimeAlerts.cancelOvertimeAlert(passKey: key)
         }
         passesRevision += 1
@@ -684,9 +713,18 @@ public final class FrictionRouter {
             let exists = config.apps.contains { $0.id == normalized.id || $0.passKey == normalized.passKey }
             guard !exists, normalized.isEnabled else { return false }
         }
+        let previousPassKey = config.apps.first(where: { $0.id == normalized.id })?.passKey
         configStore.upsertApp(normalized)
+        var clearedAnyCooldown = false
+        if let previousPassKey, previousPassKey != normalized.passKey {
+            passStore.clearCooldown(key: previousPassKey)
+            clearedAnyCooldown = true
+        }
         if !normalized.isEnabled || normalized.cooldownMinutes == 0 {
             passStore.clearCooldown(key: normalized.passKey)
+            clearedAnyCooldown = true
+        }
+        if clearedAnyCooldown {
             passesRevision += 1
         }
         configRevision += 1

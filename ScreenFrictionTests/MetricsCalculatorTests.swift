@@ -213,5 +213,48 @@ final class MetricsCalculatorTests: XCTestCase {
         )
         XCTAssertEqual(feb.leadingEmptySlots, 6)
         XCTAssertEqual(feb.days.count, 28)
+
+        // Leap year Feb 2028 -> 29 days, starts Tuesday (leadingEmptySlots == 1)
+        let feb2028 = MetricsCalculator.monthlyCalendar(
+            events: [],
+            monthAnchor: Self.utcDate(year: 2028, month: 2, day: 10),
+            today: Self.utcDate(year: 2028, month: 2, day: 29),
+            calendar: cal
+        )
+        XCTAssertEqual(feb2028.leadingEmptySlots, 1)
+        XCTAssertEqual(feb2028.days.count, 29)
+    }
+
+    func testStreaksSurviveDSTTransitionAndMalformedDayKeys() {
+        var nyCal = Calendar(identifier: .gregorian)
+        nyCal.timeZone = TimeZone(identifier: "America/New_York")!
+        // 2026 US Spring Forward is Sun March 8, 2026 (23-hour day)
+        let mar6 = nyCal.date(from: DateComponents(year: 2026, month: 3, day: 6, hour: 12))!
+        let mar10 = nyCal.date(from: DateComponents(year: 2026, month: 3, day: 10, hour: 12))!
+
+        let events = [
+            UsageEvent(
+                timestamp: mar6,
+                dayKey: "corrupt-key",
+                passKey: "binance",
+                appName: "Binance",
+                kind: .resisted,
+                holdSecondsWaited: 10
+            ),
+            UsageEvent(
+                timestamp: mar6,
+                dayKey: UsageLogStore.dayKey(for: mar6, calendar: nyCal),
+                passKey: "binance",
+                appName: "Binance",
+                kind: .resisted,
+                holdSecondsWaited: 10
+            ),
+        ]
+
+        // March 6, 7, 8 (23h DST), 9, 10 => 5 consecutive days! Corrupt key ignored cleanly.
+        let streak = MetricsCalculator.streakSummary(events: events, today: mar10, calendar: nyCal)
+        XCTAssertEqual(streak.currentStreakDays, 5)
+        XCTAssertEqual(streak.bestStreakDays, 5)
+        XCTAssertEqual(streak.totalTrackedDays, 5)
     }
 }

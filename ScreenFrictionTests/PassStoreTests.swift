@@ -170,4 +170,32 @@ final class PassStoreTests: XCTestCase {
         XCTAssertTrue(store.hasActivePass(for: "Binance", at: t0.addingTimeInterval(60)))
         XCTAssertNil(store.activeCooldownEnd(for: "Binance", at: t0.addingTimeInterval(301)))
     }
+
+    func testClearCooldownZeroesStoredPassCooldownAndRevokeAfterEarlyCloseDoesNotExtend() {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+        // 1. Disabling/clearing cooldown while pass is active must NOT resurrect cooldown on close/reopen/revoke
+        store.grantPass(for: "Binance", minutes: 5, cooldownMinutes: 15, at: t0)
+        store.clearCooldown(key: "binance")
+        store.adjustCooldownOnEarlyClose(for: "Binance", at: t0.addingTimeInterval(60))
+        store.restoreCooldownOnSilentReopen(for: "Binance", at: t0.addingTimeInterval(90))
+        store.revokePass(for: "Binance", at: t0.addingTimeInterval(120))
+        XCTAssertNil(store.activeCooldownEnd(for: "Binance", at: t0.addingTimeInterval(121)))
+
+        // 2. Revoking an active pass after an early close keeps the shorter early-close cooldown (does not extend)
+        store.grantPass(for: "Lemon Cash", minutes: 10, cooldownMinutes: 15, at: t0)
+        store.adjustCooldownOnEarlyClose(for: "Lemon Cash", at: t0.addingTimeInterval(60)) // ends at +960s
+        store.revokePass(for: "Lemon Cash", at: t0.addingTimeInterval(300)) // naive revoke would set +1200s
+        XCTAssertEqual(
+            store.activeCooldownEnd(for: "Lemon Cash", at: t0.addingTimeInterval(301)),
+            t0.addingTimeInterval(960)
+        )
+
+        // 3. startCooldown creates standalone cooldown cleanly
+        store.startCooldown(for: "Instagram", minutes: 20, at: t0)
+        XCTAssertEqual(
+            store.activeCooldownEnd(for: "Instagram", at: t0.addingTimeInterval(60)),
+            t0.addingTimeInterval(1200)
+        )
+    }
 }

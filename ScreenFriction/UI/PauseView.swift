@@ -10,6 +10,9 @@ public struct PauseView: View {
     }
 
     public var body: some View {
+        let _ = router.configRevision
+        let guidedBreathingEnabled = router.currentConfig().guidedBreathingEnabled
+
         switch session.mode {
         case let .hardBlocked(context):
             if case .cooldown = context.reason {
@@ -40,6 +43,7 @@ public struct PauseView: View {
                     session: session,
                     snapshot: snapshot,
                     now: timeline.date,
+                    guidedBreathingEnabled: guidedBreathingEnabled,
                     router: router
                 )
             }
@@ -87,95 +91,105 @@ private struct HardBlockedContentView: View {
         ZStack {
             ThresholdBackdrop()
 
-            VStack(spacing: 24) {
-                VStack(spacing: 14) {
-                    ThresholdEmblem(isBreathing: false, size: 72)
+            GeometryReader { proxy in
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 22) {
+                        VStack(spacing: 14) {
+                            ThresholdEmblem(isBreathing: false, size: 72)
 
-                    HStack(spacing: 8) {
-                        Text("\(session.appName.uppercased()) · \(headerStatusTag)")
-                            .font(ThresholdTheme.microLabelFont())
-                            .tracking(2.0)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                            .foregroundStyle(ThresholdTheme.inkSecondary)
-
-                        if session.isPreview {
-                            ThresholdPill("PRUEBA", tint: ThresholdTheme.accentSage)
-                        }
-                    }
-                }
-                .padding(.top, 8)
-
-                VStack(spacing: 16) {
-                    TicketCard {
-                        VStack(spacing: 18) {
-                            HStack(spacing: 12) {
-                                HStack(spacing: 7) {
-                                    Circle()
-                                        .fill(statusTint)
-                                        .frame(width: 7, height: 7)
-                                    Text(headerStatusTag)
-                                        .font(ThresholdTheme.microLabelFont())
-                                        .tracking(1.4)
-                                        .foregroundStyle(statusTint)
-                                }
-
-                                Spacer()
-
-                                Text(session.appName)
-                                    .font(.system(size: 13, weight: .medium))
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                    .foregroundStyle(ThresholdTheme.inkSecondary)
-                            }
-
-                            Image(systemName: iconName)
-                                .font(.system(size: 36, weight: .light))
-                                .foregroundStyle(statusTint)
-                                .padding(.top, 8)
-                                .accessibilityHidden(true)
-
-                            Text(headline)
-                                .font(ThresholdTheme.headingFont())
-                                .multilineTextAlignment(.center)
-                                .foregroundStyle(ThresholdTheme.inkPrimary)
-                                .fixedSize(horizontal: false, vertical: true)
-
-                            if let rem = cooldownRemainingSeconds, rem > 0 {
-                                Text(ThresholdFormatting.remainingClock(seconds: rem))
-                                    .font(.system(size: 46, weight: .regular, design: .serif))
-                                    .monospacedDigit()
+                            HStack(spacing: 8) {
+                                Text("\(session.appName.uppercased()) · \(headerStatusTag)")
+                                    .font(ThresholdTheme.microLabelFont())
+                                    .tracking(2.0)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.75)
-                                    .foregroundStyle(ThresholdTheme.accentOchre)
+                                    .foregroundStyle(ThresholdTheme.inkSecondary)
+
+                                if session.isPreview {
+                                    ThresholdPill("PRUEBA", tint: ThresholdTheme.accentSage)
+                                }
                             }
+                        }
+                        .padding(.top, 8)
 
-                            Text(detailMessage)
-                                .font(.system(size: 15))
-                                .multilineTextAlignment(.center)
-                                .foregroundStyle(ThresholdTheme.inkSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(.bottom, 6)
+                        Spacer(minLength: 0)
+
+                        VStack(spacing: 16) {
+                            TicketCard {
+                                VStack(spacing: 18) {
+                                    HStack(spacing: 12) {
+                                        HStack(spacing: 7) {
+                                            Circle()
+                                                .fill(statusTint)
+                                                .frame(width: 7, height: 7)
+                                            Text(headerStatusTag)
+                                                .font(ThresholdTheme.microLabelFont())
+                                                .tracking(1.4)
+                                                .foregroundStyle(statusTint)
+                                        }
+
+                                        Spacer()
+
+                                        Text(session.appName)
+                                            .font(.system(size: 13, weight: .medium))
+                                            .lineLimit(1)
+                                            .truncationMode(.tail)
+                                            .foregroundStyle(ThresholdTheme.inkSecondary)
+                                    }
+
+                                    Image(systemName: iconName)
+                                        .font(.system(size: 36, weight: .light))
+                                        .foregroundStyle(statusTint)
+                                        .padding(.top, 8)
+                                        .accessibilityHidden(true)
+
+                                    Text(headline)
+                                        .font(ThresholdTheme.headingFont())
+                                        .multilineTextAlignment(.center)
+                                        .foregroundStyle(ThresholdTheme.inkPrimary)
+                                        .fixedSize(horizontal: false, vertical: true)
+
+                                    if let rem = cooldownRemainingSeconds, rem > 0 {
+                                        Text(ThresholdFormatting.remainingClock(seconds: rem))
+                                            .font(.system(size: 46, weight: .regular, design: .serif))
+                                            .monospacedDigit()
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.75)
+                                            .foregroundStyle(ThresholdTheme.accentOchre)
+                                    }
+
+                                    Text(detailMessage)
+                                        .font(.system(size: 15))
+                                        .multilineTextAlignment(.center)
+                                        .foregroundStyle(ThresholdTheme.inkSecondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .padding(.bottom, 6)
+                                }
+                            } bottom: {
+                                Button(isCooldownFinished ? "Cerrar" : "No entrar") {
+                                    router.handleCancel()
+                                }
+                                .buttonStyle(SagePrimaryButtonStyle())
+                                .disabled(router.isActionLocked)
+                            }
                         }
-                    } bottom: {
-                        Button(isCooldownFinished ? "Cerrar" : "No entrar") {
-                            router.handleCancel()
-                        }
-                        .buttonStyle(SagePrimaryButtonStyle())
-                        .disabled(router.isActionLocked)
+
+                        Spacer(minLength: 0)
+
+                        Text(footerText)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(ThresholdTheme.inkMuted)
+                            .multilineTextAlignment(.center)
+                            .padding(.bottom, 4)
                     }
+                    .frame(maxWidth: 440)
+                    .frame(minHeight: proxy.size.height)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 20)
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxHeight: .infinity)
-
-                Text(footerText)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(ThresholdTheme.inkMuted)
-                    .multilineTextAlignment(.center)
-                    .padding(.bottom, 4)
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .frame(maxWidth: 440, maxHeight: .infinity)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 24)
         }
     }
 
@@ -229,11 +243,12 @@ private struct PauseCountdownContentView: View {
     let session: PauseSession
     let snapshot: CountdownSnapshot
     let now: Date
+    let guidedBreathingEnabled: Bool
     let router: FrictionRouter
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        let _ = router.configRevision
-        let guidedBreathingEnabled = router.currentConfig().guidedBreathingEnabled
         let breathing = BreathingModel.snapshot(
             startedAt: session.startedAt,
             now: now,
@@ -243,14 +258,25 @@ private struct PauseCountdownContentView: View {
         ZStack {
             ThresholdBackdrop()
 
-            VStack(spacing: 18) {
-                header(breathing: breathing, guidedBreathingEnabled: guidedBreathingEnabled)
-                cardStack
-                footer
+            GeometryReader { proxy in
+                let auraSize: CGFloat = proxy.size.height < 730 ? 90 : 102
+
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 16) {
+                        header(breathing: breathing, auraSize: auraSize)
+                        Spacer(minLength: 0)
+                        cardStack
+                        Spacer(minLength: 0)
+                        footer
+                    }
+                    .frame(maxWidth: 440)
+                    .frame(minHeight: proxy.size.height)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 18)
+                    .frame(maxWidth: .infinity)
+                }
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .frame(maxWidth: 440, maxHeight: .infinity)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 20)
         }
         .onChange(of: snapshot.isReady, initial: true) { _, isReady in
             if isReady {
@@ -271,26 +297,32 @@ private struct PauseCountdownContentView: View {
 
     private func header(
         breathing: BreathingSnapshot,
-        guidedBreathingEnabled: Bool
+        auraSize: CGFloat
     ) -> some View {
-        VStack(spacing: 10) {
+        let isBreathActive = !snapshot.isReady && !breathing.isComplete
+        let cueTint = isBreathActive ? breathPhaseTint(for: breathing.phase) : ThresholdTheme.accentOchre
+        let cueLabel = isBreathActive ? breathing.phase.label : "Listo"
+        let cueAccessibility = isBreathActive ? breathing.phase.accessibilityCue : "Pausa completada"
+
+        return VStack(spacing: 10) {
             ThresholdBreathingAura(
                 expansion: breathing.expansion,
                 phase: breathing.phase,
                 isReady: snapshot.isReady,
                 isEmergency: session.isEmergency,
                 isActive: guidedBreathingEnabled,
-                size: 102
+                size: auraSize
             )
 
-            if guidedBreathingEnabled, !snapshot.isReady, !breathing.isComplete {
+            // Constant-height phase cue slot prevents vertical jump when countdown reaches 0.
+            if guidedBreathingEnabled {
                 HStack(spacing: 7) {
                     Circle()
-                        .fill(breathPhaseTint(for: breathing.phase))
+                        .fill(cueTint)
                         .frame(width: 6, height: 6)
                         .accessibilityHidden(true)
 
-                    Text(breathing.phase.label)
+                    Text(cueLabel)
                         .font(.system(size: 14, weight: .medium, design: .serif))
                         .foregroundStyle(ThresholdTheme.inkPrimary)
                         .contentTransition(.opacity)
@@ -303,11 +335,11 @@ private struct PauseCountdownContentView: View {
                 )
                 .overlay(
                     Capsule()
-                        .stroke(breathPhaseTint(for: breathing.phase).opacity(0.32), lineWidth: 1)
+                        .stroke(cueTint.opacity(0.32), lineWidth: 1)
                 )
-                .animation(.easeInOut(duration: 0.3), value: breathing.phase)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: cueLabel)
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel(breathing.phase.accessibilityCue)
+                .accessibilityLabel(cueAccessibility)
             }
 
             HStack(spacing: 8) {
@@ -422,7 +454,6 @@ private struct PauseCountdownContentView: View {
             .buttonStyle(OchreGhostButtonStyle(isEnabled: snapshot.isReady && !router.isActionLocked))
             .disabled(!snapshot.isReady || router.isActionLocked)
         }
-        .frame(maxHeight: .infinity)
     }
 
     private var progressBar: some View {

@@ -735,4 +735,57 @@ final class FrictionRouterTests: XCTestCase {
         XCTAssertTrue(h.router.resetStoredActivityData())
         XCTAssertTrue(h.router.activeCooldowns().isEmpty)
     }
+
+    @MainActor
+    func testLateClosePastPassExpiryStartsCooldownAndClearingOrRenamingWhileActiveDoesNotResurrect() async {
+        let h = Self.makeHarness()
+        defer { h.cleanup() }
+
+        var binance = h.configStore.load().apps[0]
+        binance.passMinutes = 5
+        binance.cooldownMinutes = 15
+        binance.dailyEntryLimit = 10
+        XCTAssertTrue(h.router.saveApp(binance))
+
+        // 1. User enters and stays inside for 25 min (past 5m pass + 15m pre-armed cooldown), then closes
+        let d1 = h.router.evaluateAndResolve(appName: "Binance")
+        _ = h.router.present(decision: d1, isPreview: false)
+        await h.router.handleEnter()
+        h.clock.advance(by: 25 * 60) // +1500s: pass and pre-armed cooldown already expired
+        XCTAssertTrue(h.router.activeCooldowns().isEmpty)
+
+        h.router.handleAppClosed(appName: "Binance")
+        // Fresh 15m cooldown starts from close timestamp because a live session segment was open
+        let expectedEnd = h.clock.now().addingTimeInterval(15 * 60)
+        XCTAssertEqual(h.router.activeCooldowns().first?.endsAt, expectedEnd)
+
+        // Closing again with no open session must NOT extend the cooldown
+        h.clock.advance(by: 60)
+        h.router.handleAppClosed(appName: "Binance")
+        XCTAssertEqual(h.router.activeCooldowns().first?.endsAt, expectedEnd)
+
+        // 2. While Modo Estricto is locked, editing cooldownMinutes to 0 or resetting data is blocked
+        let lock = SettingsLockConfig(isEnabled: true, mode: .cooldown, cooldownDelayMinutes: 60, unlockWindowMinutes: 15)
+        XCTAssertTrue(h.router.saveSettingsLock(lock))
+        var relaxed = binance
+        relaxed.cooldownMinutes = 0
+        XCTAssertFalse(h.router.saveApp(relaxed))
+        XCTAssertFalse(h.router.resetStoredActivityData())
+        XCTAssertEqual(h.router.activeCooldowns().first?.passKey, "binance")
+
+        // Preferences (breathing & repeat alerts) remain editable under Modo Estricto
+        h.router.saveGuidedBreathingEnabled(false)
+        h.router.saveRepeatOvertimeAlerts(false)
+        XCTAssertFalse(h.configStore.load().guidedBreathingEnabled)
+        XCTAssertFalse(h.configStore.load().repeatOvertimeAlerts)
+
+        // Unlock, set cooldownMinutes = 0 while a pass is active -> revoking must NOT resurrect cooldown
+        await h.router.requestSettingsUnlock()
+        h.clock.advance(by: 3600)
+        h.router.activateCooldownUnlock()
+        h.passStore.grantPass(for: "Binance", minutes: 5, cooldownMinutes: 15, at: h.clock.now())
+        XCTAssertTrue(h.router.saveApp(relaxed))
+        h.router.revokePass(key: "binance")
+        XCTAssertTrue(h.router.activeCooldowns().isEmpty)
+    }
 }

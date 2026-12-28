@@ -243,7 +243,7 @@ public struct ThresholdBreathingAura: View {
                 .scaleEffect(isActive && !reduceMotion ? (0.94 + 0.10 * e) : 1.0)
         }
         .frame(width: size, height: size)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: effectiveExpansion)
+        .animation(reduceMotion ? nil : .linear(duration: 0.11), value: effectiveExpansion)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: isReady)
         .accessibilityHidden(true)
     }
