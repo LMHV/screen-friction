@@ -8,8 +8,12 @@ public struct SettingsView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var activeSheet: ActiveSheet?
     @State private var notificationStatus: NotificationAuthState = .notDetermined
-    @State private var showResetConfirmAlert: Bool = false
-    @State private var showResetBlockedAlert: Bool = false
+    @State private var activeResetAlert: ResetAlert?
+
+    private enum ResetAlert: Equatable {
+        case confirm
+        case blocked
+    }
 
     private enum ActiveSheet: Identifiable {
         case editSettingsLock
@@ -72,20 +76,39 @@ public struct SettingsView: View {
             .sheet(item: $activeSheet) { sheet in
                 sheetContent(for: sheet, config: router.currentConfig())
             }
-            .alert("¿Restablecer datos?", isPresented: $showResetConfirmAlert) {
-                Button("Cancelar", role: .cancel) {}
-                Button("Borrar datos", role: .destructive) {
-                    if !router.resetStoredActivityData() {
-                        showResetBlockedAlert = true
+            .alert(
+                activeResetAlert == .confirm ? "¿Restablecer datos?" : "Configuración bloqueada",
+                isPresented: Binding(
+                    get: { activeResetAlert != nil },
+                    set: { isPresented in
+                        if !isPresented {
+                            activeResetAlert = nil
+                        }
                     }
+                ),
+                presenting: activeResetAlert
+            ) { alert in
+                switch alert {
+                case .confirm:
+                    Button("Cancelar", role: .cancel) {}
+                    Button("Borrar datos", role: .destructive) {
+                        if !router.resetStoredActivityData() {
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(150))
+                                activeResetAlert = .blocked
+                            }
+                        }
+                    }
+                case .blocked:
+                    Button("Entendido", role: .cancel) {}
                 }
-            } message: {
-                Text("Se borrará todo el historial de métricas y se revocarán los pases activos. Tus apps, grupos, horarios y configuración quedan intactos.")
-            }
-            .alert("Configuración bloqueada", isPresented: $showResetBlockedAlert) {
-                Button("Entendido", role: .cancel) {}
-            } message: {
-                Text("El bloqueo se activó antes de restablecer los datos.")
+            } message: { alert in
+                switch alert {
+                case .confirm:
+                    Text("Se borrará todo el historial de métricas y se revocarán los pases activos. Tus apps, grupos, horarios y configuración quedan intactos.")
+                case .blocked:
+                    Text("El bloqueo se activó antes de restablecer los datos.")
+                }
             }
         }
     }
@@ -122,6 +145,7 @@ public struct SettingsView: View {
                 "Bloqueo de configuración",
                 actionTitle: lockState.isModificationAllowed ? "Configurar" : nil
             ) {
+                guard lockState.isModificationAllowed else { return }
                 activeSheet = .editSettingsLock
             }
 
@@ -135,6 +159,7 @@ public struct SettingsView: View {
                             Image(systemName: "lock.open")
                                 .font(.system(size: 18, weight: .medium))
                                 .foregroundStyle(ThresholdTheme.inkSecondary)
+                                .accessibilityHidden(true)
 
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("Modo estricto desactivado")
@@ -151,7 +176,9 @@ public struct SettingsView: View {
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(ThresholdTheme.inkMuted)
+                                .accessibilityHidden(true)
                         }
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
 
@@ -161,6 +188,7 @@ public struct SettingsView: View {
                             Image(systemName: "lock.fill")
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(ThresholdTheme.accentTerracotta)
+                                .accessibilityHidden(true)
 
                             Text("Edición bloqueada")
                                 .font(.system(size: 15.5, weight: .semibold))
@@ -221,6 +249,7 @@ public struct SettingsView: View {
                             Image(systemName: "hourglass.bottomhalf.filled")
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(ThresholdTheme.accentOchre)
+                                .accessibilityHidden(true)
 
                             Text("Espera cumplida")
                                 .font(.system(size: 15.5, weight: .semibold))
@@ -247,6 +276,8 @@ public struct SettingsView: View {
                                 .font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(ThresholdTheme.inkSecondary)
                                 .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
@@ -257,6 +288,7 @@ public struct SettingsView: View {
                             Image(systemName: "lock.open.fill")
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(ThresholdTheme.accentSage)
+                                .accessibilityHidden(true)
 
                             Text("Edición habilitada")
                                 .font(.system(size: 15.5, weight: .semibold))
@@ -303,6 +335,7 @@ public struct SettingsView: View {
                 "Defaults globales",
                 actionTitle: canModify ? "Editar" : nil
             ) {
+                guard canModify else { return }
                 activeSheet = .editDefaults
             }
 
@@ -321,16 +354,24 @@ public struct SettingsView: View {
                                     .font(.system(size: 12.5))
                                     .foregroundStyle(ThresholdTheme.inkSecondary)
                                     .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
 
                             Image(systemName: canModify ? "chevron.right" : "lock.fill")
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(ThresholdTheme.inkMuted)
+                                .accessibilityHidden(true)
                         }
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(!canModify)
+                    .accessibilityHint(
+                        canModify
+                            ? "Abre el editor de defaults globales."
+                            : "Bloqueado por Modo estricto."
+                    )
 
                     Divider()
                         .overlay(ThresholdTheme.borderHairline)
@@ -461,12 +502,13 @@ public struct SettingsView: View {
 
                         Button {
                             guard canModify else { return }
-                            showResetConfirmAlert = true
+                            activeResetAlert = .confirm
                         } label: {
                             HStack(spacing: 5) {
                                 if !canModify {
                                     Image(systemName: "lock.fill")
                                         .font(.system(size: 11, weight: .semibold))
+                                        .accessibilityHidden(true)
                                 }
                                 Text("Restablecer")
                                     .font(.system(size: 13, weight: .semibold))
@@ -496,6 +538,12 @@ public struct SettingsView: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(!canModify)
+                        .accessibilityLabel("Restablecer datos")
+                        .accessibilityHint(
+                            canModify
+                                ? "Borra métricas y pases activos sin afectar tus reglas."
+                                : "Bloqueado por Modo estricto."
+                        )
                     }
                 }
             }
@@ -522,6 +570,7 @@ public struct SettingsView: View {
                     Text("Probar pausa")
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.system(size: 12, weight: .semibold))
+                        .accessibilityHidden(true)
                 }
                 .font(.system(size: 15.5, weight: .semibold))
                 .foregroundStyle(ThresholdTheme.accentSageInk)

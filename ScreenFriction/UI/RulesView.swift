@@ -176,6 +176,7 @@ public struct RulesView: View {
                     Image(systemName: icon)
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(tint)
+                        .accessibilityHidden(true)
 
                     Text(title)
                         .font(.system(size: 15, weight: .semibold))
@@ -192,11 +193,12 @@ public struct RulesView: View {
                     Text(subtitle)
                         .font(
                             monospacedSubtitle
-                                ? .system(size: 12.5, weight: .medium).monospacedDigit()
-                                : .system(size: 12.5)
+                                ? Font.system(size: 12.5, weight: .medium).monospacedDigit()
+                                : Font.system(size: 12.5)
                         )
                         .foregroundStyle(subtitleTint)
                         .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
 
                     Spacer(minLength: 8)
 
@@ -208,6 +210,7 @@ public struct RulesView: View {
                                 .fixedSize(horizontal: true, vertical: false)
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 10.5, weight: .semibold))
+                                .accessibilityHidden(true)
                         }
                         .foregroundStyle(ThresholdTheme.accentSage)
                     }
@@ -219,10 +222,13 @@ public struct RulesView: View {
             if let onOpenSettings {
                 Button(action: onOpenSettings) {
                     cardContent
+                        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .accessibilityHint("Abre la pestaña Ajustes")
             } else {
                 cardContent
+                    .accessibilityElement(children: .combine)
             }
         }
     }

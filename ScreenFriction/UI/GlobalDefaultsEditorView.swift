@@ -16,7 +16,7 @@ public struct GlobalDefaultsEditorView: View {
     @State private var emergencyHoldSeconds: Int
     @State private var overtimeAlertEnabled: Bool
     @State private var overtimeAlertMinutes: Int
-    @State private var autoRegisterUnknownApps: Bool
+    private let autoRegisterUnknownApps: Bool
     @State private var showLockedRejectionAlert: Bool = false
 
     public init(
@@ -48,7 +48,7 @@ public struct GlobalDefaultsEditorView: View {
         _emergencyHoldSeconds = State(initialValue: emergencySec)
         _overtimeAlertEnabled = State(initialValue: norm.overtimeAlertEnabled)
         _overtimeAlertMinutes = State(initialValue: norm.overtimeAlertMinutes)
-        _autoRegisterUnknownApps = State(initialValue: norm.autoRegisterUnknownApps)
+        self.autoRegisterUnknownApps = norm.autoRegisterUnknownApps
     }
 
     private var maxHoldStops: [Int] {

@@ -27,7 +27,6 @@ public struct MetricsView: View {
 
     public var body: some View {
         let _ = router.metricsRevision
-        let _ = router.configRevision
         let summary = router.metricsSummary(period: period, anchorDate: anchorDate)
 
         NavigationStack {

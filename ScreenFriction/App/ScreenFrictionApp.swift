@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct ScreenFrictionApp: App {
     @State private var router = FrictionRouter.shared
+    @State private var selectedTab: MainTab = .today
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
@@ -15,7 +16,7 @@ struct ScreenFrictionApp: App {
                     PauseView(session: session, router: router)
                         .id(session.id)
                 } else {
-                    MainTabView(router: router)
+                    MainTabView(router: router, selectedTab: $selectedTab)
                 }
             }
             .preferredColorScheme(appearance.colorScheme)

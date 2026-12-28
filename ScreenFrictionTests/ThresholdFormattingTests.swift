@@ -42,6 +42,22 @@ final class ThresholdFormattingTests: XCTestCase {
         )
     }
 
+    func testDefaultsSummaryNormalizesLowerBoundValues() {
+        let raw = GlobalRuleDefaults(
+            baseHoldSeconds: 0,
+            progressiveStepSeconds: -5,
+            maxHoldSeconds: 0,
+            passMinutes: 0,
+            dailyEntryLimit: 0,
+            overtimeAlertEnabled: true,
+            overtimeAlertMinutes: 0
+        )
+        XCTAssertEqual(
+            ThresholdFormatting.defaultsSummary(for: raw),
+            "1 s · pase 1 min · 1/día · aviso 1 min"
+        )
+    }
+
     func testMainTabCasesAreDistinct() {
         let tabs: Set<MainTab> = [.today, .rules, .metrics, .settings]
         XCTAssertEqual(tabs.count, 4)

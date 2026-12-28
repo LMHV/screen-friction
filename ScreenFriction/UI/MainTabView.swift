@@ -9,11 +9,14 @@ public enum MainTab: Hashable, Sendable {
 
 public struct MainTabView: View {
     public let router: FrictionRouter
+    @Binding private var selectedTab: MainTab
 
-    @State private var selectedTab: MainTab = .today
-
-    public init(router: FrictionRouter = .shared) {
+    public init(
+        router: FrictionRouter = .shared,
+        selectedTab: Binding<MainTab>
+    ) {
         self.router = router
+        self._selectedTab = selectedTab
     }
 
     public var body: some View {
