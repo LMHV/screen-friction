@@ -3,6 +3,7 @@ import SwiftUI
 public struct GroupEditorView: View {
     private let existingGroup: AppGroup?
     private let availableApps: [AppRule]
+    private let isSettingsLocked: Bool
     private let onSave: (AppGroup, Set<UUID>) -> Void
     private let onDelete: ((UUID) -> Void)?
 
@@ -19,11 +20,13 @@ public struct GroupEditorView: View {
     public init(
         existingGroup: AppGroup?,
         availableApps: [AppRule],
+        isSettingsLocked: Bool = false,
         onSave: @escaping (AppGroup, Set<UUID>) -> Void,
         onDelete: ((UUID) -> Void)? = nil
     ) {
         self.existingGroup = existingGroup
         self.availableApps = availableApps
+        self.isSettingsLocked = isSettingsLocked
         self.onSave = onSave
         self.onDelete = onDelete
 
@@ -50,6 +53,13 @@ public struct GroupEditorView: View {
         _emergencyHoldSeconds = State(initialValue: emergencySec)
         _shareProgressiveFriction = State(initialValue: existingGroup?.shareProgressiveFriction ?? false)
         _selectedAppIDs = State(initialValue: initialMembers)
+    }
+
+    private var selectableApps: [AppRule] {
+        if isSettingsLocked && existingGroup == nil {
+            return availableApps.filter { $0.groupID == nil }
+        }
+        return availableApps
     }
 
     private var canSave: Bool {
@@ -87,12 +97,17 @@ public struct GroupEditorView: View {
                     }
                     .listRowBackground(ThresholdTheme.bgCard)
 
-                    Section("Apps en este grupo") {
-                        if availableApps.isEmpty {
-                            Text("Agregá primero apps en la pestaña Reglas.")
-                                .foregroundStyle(ThresholdTheme.inkSecondary)
+                    Section {
+                        if selectableApps.isEmpty {
+                            if isSettingsLocked && existingGroup == nil && !availableApps.isEmpty {
+                                Text("Todas tus apps actuales ya pertenecen a otro grupo.")
+                                    .foregroundStyle(ThresholdTheme.inkSecondary)
+                            } else {
+                                Text("Agregá primero apps en la pestaña Reglas.")
+                                    .foregroundStyle(ThresholdTheme.inkSecondary)
+                            }
                         } else {
-                            ForEach(availableApps) { app in
+                            ForEach(selectableApps) { app in
                                 Button {
                                     if selectedAppIDs.contains(app.id) {
                                         selectedAppIDs.remove(app.id)
@@ -114,6 +129,13 @@ public struct GroupEditorView: View {
                                 }
                                 .buttonStyle(.plain)
                             }
+                        }
+                    } header: {
+                        Text("Apps en este grupo")
+                    } footer: {
+                        if isSettingsLocked && existingGroup == nil {
+                            Text("Con el bloqueo activo solo podés sumar apps sin grupo.")
+                                .foregroundStyle(ThresholdTheme.inkSecondary)
                         }
                     }
                     .listRowBackground(ThresholdTheme.bgCard)

@@ -17,6 +17,7 @@ public struct RulesView: View {
         case addSchedule
         case editSchedule(ProtectedSchedule)
         case editDefaults
+        case editSettingsLock
 
         var id: String {
             switch self {
@@ -27,6 +28,7 @@ public struct RulesView: View {
             case .addSchedule: return "addSchedule"
             case let .editSchedule(schedule): return "editSchedule-\(schedule.id.uuidString)"
             case .editDefaults: return "editDefaults"
+            case .editSettingsLock: return "editSettingsLock"
             }
         }
     }
@@ -46,16 +48,27 @@ public struct RulesView: View {
                 ThresholdBackdrop()
 
                 ScrollView(showsIndicators: false) {
-                    VStack(spacing: 26) {
-                        appsSection(config: config, todayCounts: todayCounts)
-                        groupsSection(config: config, todayCounts: todayCounts)
-                        schedulesSection(config: config)
-                        defaultsAndAlertsSection(config: config)
+                    if config.settingsLock.isEnabled {
+                        TimelineView(.periodic(from: .now, by: 1.0)) { context in
+                            let lockState = SettingsLockEngine.state(
+                                for: config.settingsLock,
+                                at: context.date
+                            )
+                            rulesContent(
+                                config: config,
+                                todayCounts: todayCounts,
+                                lockState: lockState,
+                                now: context.date
+                            )
+                        }
+                    } else {
+                        rulesContent(
+                            config: config,
+                            todayCounts: todayCounts,
+                            lockState: .disabled,
+                            now: Date()
+                        )
                     }
-                    .frame(maxWidth: 440)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 16)
-                    .frame(maxWidth: .infinity)
                 }
             }
             .navigationTitle("Reglas")
@@ -78,7 +91,209 @@ public struct RulesView: View {
 
     // MARK: - Sections
 
-    private func appsSection(config: ScreenFrictionConfig, todayCounts: [String: Int]) -> some View {
+    private func rulesContent(
+        config: ScreenFrictionConfig,
+        todayCounts: [String: Int],
+        lockState: SettingsLockState,
+        now: Date
+    ) -> some View {
+        let canModify = lockState.isModificationAllowed
+        return VStack(spacing: 26) {
+            settingsLockSection(config: config, lockState: lockState, now: now)
+            appsSection(config: config, todayCounts: todayCounts, canModify: canModify)
+            groupsSection(config: config, todayCounts: todayCounts, canModify: canModify)
+            schedulesSection(config: config, canModify: canModify)
+            defaultsAndAlertsSection(config: config, canModify: canModify)
+        }
+        .frame(maxWidth: 440)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func settingsLockSection(
+        config: ScreenFrictionConfig,
+        lockState: SettingsLockState,
+        now: Date
+    ) -> some View {
+        let lock = config.settingsLock.normalized()
+
+        return VStack(alignment: .leading, spacing: 12) {
+            ThresholdSectionHeader(
+                "Bloqueo de configuración",
+                actionTitle: lockState.isModificationAllowed ? "Configurar" : nil
+            ) {
+                activeSheet = .editSettingsLock
+            }
+
+            ThresholdCardSurface {
+                switch lockState {
+                case .disabled:
+                    Button {
+                        activeSheet = .editSettingsLock
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "lock.open")
+                                .font(.system(size: 18, weight: .medium))
+                                .foregroundStyle(ThresholdTheme.inkSecondary)
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Modo estricto desactivado")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(ThresholdTheme.inkPrimary)
+                                Text("Bloqueá cambios por ventana semanal o tiempo de espera.")
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(ThresholdTheme.inkSecondary)
+                                    .multilineTextAlignment(.leading)
+                            }
+
+                            Spacer()
+
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(ThresholdTheme.inkMuted)
+                        }
+                    }
+                    .buttonStyle(.plain)
+
+                case let .locked(nextScheduledWindow, pendingUnlockAt):
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(ThresholdTheme.accentTerracotta)
+
+                            Text("Edición bloqueada")
+                                .font(.system(size: 15.5, weight: .semibold))
+                                .foregroundStyle(ThresholdTheme.inkPrimary)
+
+                            Spacer()
+
+                            ThresholdPill("Bloqueado", tint: ThresholdTheme.accentTerracotta)
+                        }
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            if let nextScheduledWindow {
+                                Text("Próxima ventana: \(SettingsLockFormatting.nextWindow(nextScheduledWindow, now: now))")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(ThresholdTheme.inkPrimary)
+                            }
+                            if let pendingUnlockAt {
+                                Text("Disponible en \(SettingsLockFormatting.countdown(pendingUnlockAt.timeIntervalSince(now)))")
+                                    .font(.system(size: 13.5, weight: .semibold).monospacedDigit())
+                                    .foregroundStyle(ThresholdTheme.accentOchre)
+                            } else if lock.supportsCooldown {
+                                Text("Espera configurada: \(SettingsLockFormatting.durationMinutes(lock.cooldownDelayMinutes))")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(ThresholdTheme.inkSecondary)
+                            }
+                        }
+
+                        if lock.supportsCooldown {
+                            if pendingUnlockAt == nil {
+                                Button("Solicitar edición (\(SettingsLockFormatting.durationMinutes(lock.cooldownDelayMinutes)))") {
+                                    Task {
+                                        await router.requestSettingsUnlock()
+                                    }
+                                }
+                                .buttonStyle(OchreGhostButtonStyle(isEnabled: true))
+                            } else {
+                                Button("Cancelar solicitud") {
+                                    router.cancelPendingSettingsUnlock()
+                                }
+                                .buttonStyle(OchreGhostButtonStyle(isEnabled: true))
+                            }
+                        }
+
+                        Text("Podés seguir agregando apps, grupos y horarios nuevos.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(ThresholdTheme.inkSecondary)
+                    }
+
+                case .cooldownReady:
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "hourglass.bottomhalf.filled")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(ThresholdTheme.accentOchre)
+
+                            Text("Espera cumplida")
+                                .font(.system(size: 15.5, weight: .semibold))
+                                .foregroundStyle(ThresholdTheme.inkPrimary)
+
+                            Spacer()
+
+                            ThresholdPill("Listo", tint: ThresholdTheme.accentOchre)
+                        }
+
+                        Text("Activá el desbloqueo cuando quieras editar tus reglas existentes.")
+                            .font(.system(size: 13))
+                            .foregroundStyle(ThresholdTheme.inkSecondary)
+
+                        Button("Desbloquear ahora (\(lock.unlockWindowMinutes) min)") {
+                            router.activateCooldownUnlock()
+                        }
+                        .buttonStyle(SagePrimaryButtonStyle())
+
+                        Button {
+                            router.cancelPendingSettingsUnlock()
+                        } label: {
+                            Text("Cancelar solicitud")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(ThresholdTheme.inkSecondary)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                case let .unlocked(reason):
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "lock.open.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(ThresholdTheme.accentSage)
+
+                            Text("Edición habilitada")
+                                .font(.system(size: 15.5, weight: .semibold))
+                                .foregroundStyle(ThresholdTheme.inkPrimary)
+
+                            Spacer()
+
+                            ThresholdPill("Abierto", tint: ThresholdTheme.accentSage)
+                        }
+
+                        switch reason {
+                        case let .scheduledWindow(endsAt):
+                            if let endsAt {
+                                Text("Ventana semanal activa hasta las \(SettingsLockFormatting.timeOfDay(endsAt)) (\(SettingsLockFormatting.countdown(endsAt.timeIntervalSince(now)))).")
+                                    .font(.system(size: 13).monospacedDigit())
+                                    .foregroundStyle(ThresholdTheme.inkSecondary)
+                            } else {
+                                Text("Ventana semanal activa durante todo el día.")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(ThresholdTheme.inkSecondary)
+                            }
+                        case let .cooldownWindow(until):
+                            Text("Desbloqueo temporal · quedan \(SettingsLockFormatting.countdown(until.timeIntervalSince(now)))")
+                                .font(.system(size: 13.5, weight: .medium).monospacedDigit())
+                                .foregroundStyle(ThresholdTheme.accentSage)
+
+                            Button("Bloquear ahora") {
+                                router.lockSettingsNow()
+                            }
+                            .buttonStyle(OchreGhostButtonStyle(isEnabled: true))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func appsSection(
+        config: ScreenFrictionConfig,
+        todayCounts: [String: Int],
+        canModify: Bool
+    ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             ThresholdSectionHeader("Apps protegidas", actionTitle: "+ Agregar") {
                 activeSheet = .addApp
@@ -93,19 +308,30 @@ public struct RulesView: View {
             } else {
                 VStack(spacing: 10) {
                     ForEach(config.apps) { app in
-                        appRow(app: app, groups: config.groups, usedToday: todayCounts[app.passKey] ?? 0)
+                        appRow(
+                            app: app,
+                            groups: config.groups,
+                            usedToday: todayCounts[app.passKey] ?? 0,
+                            canModify: canModify
+                        )
                     }
                 }
             }
         }
     }
 
-    private func appRow(app: AppRule, groups: [AppGroup], usedToday: Int) -> some View {
+    private func appRow(
+        app: AppRule,
+        groups: [AppGroup],
+        usedToday: Int,
+        canModify: Bool
+    ) -> some View {
         let groupName = app.groupID.flatMap { gid in groups.first(where: { $0.id == gid })?.name }
 
         return ThresholdCardSurface {
             HStack(spacing: 12) {
                 Button {
+                    guard canModify else { return }
                     activeSheet = .editApp(app)
                 } label: {
                     VStack(alignment: .leading, spacing: 5) {
@@ -130,15 +356,17 @@ public struct RulesView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                    Image(systemName: "chevron.right")
+                    Image(systemName: canModify ? "chevron.right" : "lock.fill")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(ThresholdTheme.inkMuted)
                 }
                 .buttonStyle(.plain)
+                .disabled(!canModify)
 
                 Toggle("", isOn: Binding(
                     get: { app.isEnabled },
                     set: { newVal in
+                        guard canModify else { return }
                         var updated = app
                         updated.isEnabled = newVal
                         router.saveApp(updated)
@@ -146,18 +374,22 @@ public struct RulesView: View {
                 ))
                 .labelsHidden()
                 .tint(ThresholdTheme.accentSage)
+                .disabled(!canModify)
+                .opacity(canModify ? 1.0 : 0.45)
             }
         }
         .contextMenu {
-            Button {
-                activeSheet = .editApp(app)
-            } label: {
-                Label("Editar", systemImage: "pencil")
-            }
-            Button(role: .destructive) {
-                router.deleteApp(id: app.id)
-            } label: {
-                Label("Eliminar regla", systemImage: "trash")
+            if canModify {
+                Button {
+                    activeSheet = .editApp(app)
+                } label: {
+                    Label("Editar", systemImage: "pencil")
+                }
+                Button(role: .destructive) {
+                    router.deleteApp(id: app.id)
+                } label: {
+                    Label("Eliminar regla", systemImage: "trash")
+                }
             }
         }
     }
@@ -177,7 +409,11 @@ public struct RulesView: View {
         return parts.joined(separator: " · ")
     }
 
-    private func groupsSection(config: ScreenFrictionConfig, todayCounts: [String: Int]) -> some View {
+    private func groupsSection(
+        config: ScreenFrictionConfig,
+        todayCounts: [String: Int],
+        canModify: Bool
+    ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             ThresholdSectionHeader("Grupos compartidos", actionTitle: "+ Nuevo") {
                 activeSheet = .addGroup
@@ -197,6 +433,7 @@ public struct RulesView: View {
 
                         ThresholdCardSurface {
                             Button {
+                                guard canModify else { return }
                                 activeSheet = .editGroup(group)
                             } label: {
                                 HStack(spacing: 12) {
@@ -223,23 +460,26 @@ public struct RulesView: View {
                                             .lineLimit(1)
                                     }
                                     Spacer()
-                                    Image(systemName: "chevron.right")
+                                    Image(systemName: canModify ? "chevron.right" : "lock.fill")
                                         .font(.system(size: 12, weight: .semibold))
                                         .foregroundStyle(ThresholdTheme.inkMuted)
                                 }
                             }
                             .buttonStyle(.plain)
+                            .disabled(!canModify)
                         }
                         .contextMenu {
-                            Button {
-                                activeSheet = .editGroup(group)
-                            } label: {
-                                Label("Editar", systemImage: "pencil")
-                            }
-                            Button(role: .destructive) {
-                                router.deleteGroup(id: group.id)
-                            } label: {
-                                Label("Eliminar grupo", systemImage: "trash")
+                            if canModify {
+                                Button {
+                                    activeSheet = .editGroup(group)
+                                } label: {
+                                    Label("Editar", systemImage: "pencil")
+                                }
+                                Button(role: .destructive) {
+                                    router.deleteGroup(id: group.id)
+                                } label: {
+                                    Label("Eliminar grupo", systemImage: "trash")
+                                }
                             }
                         }
                     }
@@ -248,7 +488,10 @@ public struct RulesView: View {
         }
     }
 
-    private func schedulesSection(config: ScreenFrictionConfig) -> some View {
+    private func schedulesSection(
+        config: ScreenFrictionConfig,
+        canModify: Bool
+    ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             ThresholdSectionHeader("Horarios protegidos", actionTitle: "+ Nuevo") {
                 activeSheet = .addSchedule
@@ -266,6 +509,7 @@ public struct RulesView: View {
                         ThresholdCardSurface {
                             HStack(spacing: 12) {
                                 Button {
+                                    guard canModify else { return }
                                     activeSheet = .editSchedule(schedule)
                                 } label: {
                                     VStack(alignment: .leading, spacing: 5) {
@@ -290,15 +534,17 @@ public struct RulesView: View {
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                                    Image(systemName: "chevron.right")
+                                    Image(systemName: canModify ? "chevron.right" : "lock.fill")
                                         .font(.system(size: 11, weight: .semibold))
                                         .foregroundStyle(ThresholdTheme.inkMuted)
                                 }
                                 .buttonStyle(.plain)
+                                .disabled(!canModify)
 
                                 Toggle("", isOn: Binding(
                                     get: { schedule.isEnabled },
                                     set: { newVal in
+                                        guard canModify else { return }
                                         var updated = schedule
                                         updated.isEnabled = newVal
                                         router.saveSchedule(updated)
@@ -306,18 +552,22 @@ public struct RulesView: View {
                                 ))
                                 .labelsHidden()
                                 .tint(ThresholdTheme.accentSage)
+                                .disabled(!canModify)
+                                .opacity(canModify ? 1.0 : 0.45)
                             }
                         }
                         .contextMenu {
-                            Button {
-                                activeSheet = .editSchedule(schedule)
-                            } label: {
-                                Label("Editar", systemImage: "pencil")
-                            }
-                            Button(role: .destructive) {
-                                router.deleteSchedule(id: schedule.id)
-                            } label: {
-                                Label("Eliminar horario", systemImage: "trash")
+                            if canModify {
+                                Button {
+                                    activeSheet = .editSchedule(schedule)
+                                } label: {
+                                    Label("Editar", systemImage: "pencil")
+                                }
+                                Button(role: .destructive) {
+                                    router.deleteSchedule(id: schedule.id)
+                                } label: {
+                                    Label("Eliminar horario", systemImage: "trash")
+                                }
                             }
                         }
                     }
@@ -326,9 +576,15 @@ public struct RulesView: View {
         }
     }
 
-    private func defaultsAndAlertsSection(config: ScreenFrictionConfig) -> some View {
+    private func defaultsAndAlertsSection(
+        config: ScreenFrictionConfig,
+        canModify: Bool
+    ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            ThresholdSectionHeader("Defaults y avisos", actionTitle: "Editar defaults") {
+            ThresholdSectionHeader(
+                "Defaults y avisos",
+                actionTitle: canModify ? "Editar defaults" : nil
+            ) {
                 activeSheet = .editDefaults
             }
 
@@ -339,7 +595,7 @@ public struct RulesView: View {
                             Text("Notificaciones locales")
                                 .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(ThresholdTheme.inkPrimary)
-                            Text("Necesarias para avisarte al superar X minutos.")
+                            Text("Necesarias para avisos de tiempo y espera cumplida.")
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(ThresholdTheme.inkSecondary)
                         }
@@ -370,6 +626,7 @@ public struct RulesView: View {
                     Toggle(isOn: Binding(
                         get: { config.defaults.autoRegisterUnknownApps },
                         set: { newVal in
+                            guard canModify else { return }
                             var updated = config.defaults
                             updated.autoRegisterUnknownApps = newVal
                             router.saveDefaults(updated)
@@ -385,6 +642,8 @@ public struct RulesView: View {
                         }
                     }
                     .tint(ThresholdTheme.accentSage)
+                    .disabled(!canModify)
+                    .opacity(canModify ? 1.0 : 0.45)
                 }
             }
         }
@@ -437,12 +696,14 @@ public struct RulesView: View {
             GroupEditorView(
                 existingGroup: nil,
                 availableApps: config.apps,
+                isSettingsLocked: !router.canModifyExistingRules(),
                 onSave: { group, members in router.saveGroup(group, memberAppIDs: members) }
             )
         case let .editGroup(group):
             GroupEditorView(
                 existingGroup: group,
                 availableApps: config.apps,
+                isSettingsLocked: false,
                 onSave: { updated, members in router.saveGroup(updated, memberAppIDs: members) },
                 onDelete: { router.deleteGroup(id: $0) }
             )
@@ -464,6 +725,10 @@ public struct RulesView: View {
         case .editDefaults:
             GlobalDefaultsEditorSheet(defaults: config.defaults) { updated in
                 router.saveDefaults(updated)
+            }
+        case .editSettingsLock:
+            SettingsLockEditorView(initialLock: config.settingsLock) { updated in
+                router.saveSettingsLock(updated)
             }
         }
     }
