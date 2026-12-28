@@ -22,7 +22,7 @@ public enum AppNameSanitizer: Sendable {
                 continue
             }
 
-            if isAllowedNonSpaceASCII(scalar) {
+            if isAllowedNonSpaceScalar(scalar) {
                 buffer.append(Character(scalar))
                 previousWasSpace = false
             }
@@ -33,12 +33,19 @@ public enum AppNameSanitizer: Sendable {
             .prefix(maxLength)
             .trimmingCharacters(in: .whitespaces)
 
-        return trimmed.isEmpty ? defaultAppName : trimmed
+        let hasAlphanumeric = trimmed.unicodeScalars.contains {
+            CharacterSet.alphanumerics.contains($0)
+        }
+        return hasAlphanumeric ? trimmed : defaultAppName
     }
 
     public static func passKey(for appName: String) -> String {
         let sanitized = sanitize(appName)
-        let hyphenated = sanitized
+        let folded = sanitized.folding(
+            options: [.diacriticInsensitive, .caseInsensitive],
+            locale: Locale(identifier: "en_US_POSIX")
+        )
+        let hyphenated = folded
             .split(whereSeparator: { $0 == " " })
             .joined(separator: "-")
             .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
@@ -47,12 +54,10 @@ public enum AppNameSanitizer: Sendable {
         return hyphenated.isEmpty ? defaultAppName.lowercased() : hyphenated
     }
 
-    private static func isAllowedNonSpaceASCII(_ scalar: UnicodeScalar) -> Bool {
-        let v = scalar.value
-        return (v >= 0x30 && v <= 0x39) // 0-9
-            || (v >= 0x41 && v <= 0x5A) // A-Z
-            || (v >= 0x61 && v <= 0x7A) // a-z
-            || v == 0x5F                // _
-            || v == 0x2D                // -
+    private static func isAllowedNonSpaceScalar(_ scalar: UnicodeScalar) -> Bool {
+        if CharacterSet.alphanumerics.contains(scalar) {
+            return true
+        }
+        return scalar.value == 0x5F || scalar.value == 0x2D // _ or -
     }
 }

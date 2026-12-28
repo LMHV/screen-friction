@@ -1,0 +1,157 @@
+import XCTest
+@testable import ScreenFriction
+
+final class ConfigStoreTests: XCTestCase {
+    private static func makeTempDir() -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("screen-friction-config-tests-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    func testFreshDirectorySeedsBinanceDefaultRule() {
+        let dir = Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = ConfigStore(directoryURL: dir)
+        let config = store.load()
+
+        XCTAssertEqual(config.apps.count, 1)
+        let binance = config.apps[0]
+        XCTAssertEqual(binance.displayName, "Binance")
+        XCTAssertEqual(binance.passKey, "binance")
+        XCTAssertTrue(binance.isEnabled)
+        XCTAssertEqual(binance.baseHoldSeconds, 10)
+        XCTAssertEqual(binance.progressiveStepSeconds, 5)
+        XCTAssertEqual(binance.maxHoldSeconds, 60)
+        XCTAssertEqual(binance.passMinutes, 5)
+        XCTAssertEqual(binance.dailyEntryLimit, 3)
+        XCTAssertEqual(binance.capBehavior, .hardBlock)
+        XCTAssertTrue(binance.overtimeAlertEnabled)
+        XCTAssertEqual(binance.overtimeAlertMinutes, 5)
+        XCTAssertEqual(binance.launchURLString, "https://app.binance.com/")
+    }
+
+    func testCorruptConfigJSONRecoversGracefullyToSeed() throws {
+        let dir = Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let corruptURL = dir.appendingPathComponent("config.json")
+        try Data("{not valid json!!!".utf8).write(to: corruptURL)
+
+        let store = ConfigStore(directoryURL: dir)
+        let config = store.load()
+
+        XCTAssertEqual(config.apps.count, 1)
+        XCTAssertEqual(config.apps[0].passKey, "binance")
+    }
+
+    func testEnsureAppRegisteredRespectsAutoRegisterSettingAndCatalogPresets() {
+        let dir = Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = ConfigStore(directoryURL: dir)
+
+        let ml = store.ensureAppRegistered(appName: "Mercado Libre")
+        XCTAssertEqual(ml.displayName, "Mercado Libre")
+        XCTAssertEqual(ml.passKey, "mercado-libre")
+        XCTAssertEqual(ml.launchURLString, AppLaunchCatalog.preset(for: "Mercado Libre")?.launchURLString)
+        XCTAssertNotNil(store.rule(for: "Mercado Libre"))
+        XCTAssertEqual(store.load().apps.count, 2)
+
+        // Calling again does not duplicate
+        _ = store.ensureAppRegistered(appName: "  mercado   libre ")
+        XCTAssertEqual(store.load().apps.count, 2)
+
+        // Disable auto-registration
+        var defaults = store.load().defaults
+        defaults.autoRegisterUnknownApps = false
+        store.updateDefaults(defaults)
+
+        let tempApp = store.ensureAppRegistered(appName: "Música")
+        XCTAssertEqual(tempApp.displayName, "Música")
+        XCTAssertEqual(tempApp.passKey, "musica")
+        XCTAssertNil(store.rule(for: "Música"))
+        XCTAssertEqual(store.load().apps.count, 2)
+    }
+
+    func testDeleteGroupClearsMemberAppGroupIDsAndScheduleReferences() {
+        let dir = Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = ConfigStore(directoryURL: dir)
+        let ig = AppRule(
+            displayName: "Instagram",
+            baseHoldSeconds: 10,
+            progressiveStepSeconds: 5,
+            maxHoldSeconds: 60,
+            passMinutes: 5,
+            dailyEntryLimit: nil,
+            capBehavior: .hardBlock,
+            overtimeAlertEnabled: true,
+            overtimeAlertMinutes: 5,
+            launchURLString: "https://www.instagram.com/"
+        )
+        store.upsertApp(ig)
+
+        let group = AppGroup(
+            name: "Redes",
+            isEnabled: true,
+            dailyEntryLimit: 5,
+            capBehavior: .hardBlock,
+            shareProgressiveFriction: true
+        )
+        store.upsertGroup(group, memberAppIDs: [ig.id])
+
+        let schedule = ProtectedSchedule(
+            name: "Trabajo",
+            isEnabled: true,
+            weekdays: [2, 3, 4, 5, 6],
+            startMinuteOfDay: 9 * 60,
+            endMinuteOfDay: 18 * 60,
+            targetScope: .selection(appIDs: [ig.id], groupIDs: [group.id]),
+            enforcement: .hardBlock
+        )
+        store.upsertSchedule(schedule)
+
+        XCTAssertEqual(store.rule(for: "Instagram")?.groupID, group.id)
+
+        store.deleteGroup(id: group.id)
+
+        let after = store.load()
+        XCTAssertTrue(after.groups.isEmpty)
+        XCTAssertNil(after.apps.first(where: { $0.id == ig.id })?.groupID)
+        if case let .selection(appIDs, groupIDs) = after.schedules.first?.targetScope {
+            XCTAssertEqual(appIDs, [ig.id])
+            XCTAssertTrue(groupIDs.isEmpty)
+        } else {
+            XCTFail("Expected selection scope to remain with empty groupIDs")
+        }
+    }
+
+    func testUpsertAppDeduplicatesByPassKeyAndPreservesAcrossReload() {
+        let dir = Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = ConfigStore(directoryURL: dir)
+        let replacement = AppRule(
+            displayName: "BINANCE",
+            baseHoldSeconds: 20,
+            progressiveStepSeconds: 10,
+            maxHoldSeconds: 90,
+            passMinutes: 10,
+            dailyEntryLimit: 2,
+            capBehavior: .emergencyHold(seconds: 45),
+            overtimeAlertEnabled: false,
+            overtimeAlertMinutes: 10,
+            launchURLString: "https://app.binance.com/"
+        )
+        store.upsertApp(replacement)
+
+        let reloaded = ConfigStore(directoryURL: dir).load()
+        XCTAssertEqual(reloaded.apps.count, 1)
+        XCTAssertEqual(reloaded.apps[0].baseHoldSeconds, 20)
+        XCTAssertEqual(reloaded.apps[0].dailyEntryLimit, 2)
+        XCTAssertEqual(reloaded.apps[0].capBehavior, .emergencyHold(seconds: 45))
+    }
+}

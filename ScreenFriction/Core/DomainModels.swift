@@ -1,0 +1,416 @@
+import Foundation
+
+public enum CapBehavior: Codable, Equatable, Sendable {
+    case hardBlock
+    case emergencyHold(seconds: Int)
+
+    public static let minEmergencySeconds = 10
+    public static let maxEmergencySeconds = 180
+    public static let defaultEmergencySeconds = 60
+
+    public static func clampedEmergencySeconds(_ value: Int) -> Int {
+        min(maxEmergencySeconds, max(minEmergencySeconds, value))
+    }
+
+    public func normalized() -> CapBehavior {
+        switch self {
+        case .hardBlock:
+            return .hardBlock
+        case let .emergencyHold(seconds):
+            return .emergencyHold(seconds: Self.clampedEmergencySeconds(seconds))
+        }
+    }
+}
+
+public struct GlobalRuleDefaults: Codable, Equatable, Sendable {
+    public var baseHoldSeconds: Int
+    public var progressiveStepSeconds: Int
+    public var maxHoldSeconds: Int
+    public var passMinutes: Int
+    public var dailyEntryLimit: Int?
+    public var capBehavior: CapBehavior
+    public var overtimeAlertEnabled: Bool
+    public var overtimeAlertMinutes: Int
+    public var autoRegisterUnknownApps: Bool
+
+    public init(
+        baseHoldSeconds: Int = CountdownModel.defaultHoldSeconds,
+        progressiveStepSeconds: Int = 5,
+        maxHoldSeconds: Int = 60,
+        passMinutes: Int = PassStore.defaultPassMinutes,
+        dailyEntryLimit: Int? = nil,
+        capBehavior: CapBehavior = .hardBlock,
+        overtimeAlertEnabled: Bool = true,
+        overtimeAlertMinutes: Int = 5,
+        autoRegisterUnknownApps: Bool = true
+    ) {
+        self.baseHoldSeconds = baseHoldSeconds
+        self.progressiveStepSeconds = progressiveStepSeconds
+        self.maxHoldSeconds = maxHoldSeconds
+        self.passMinutes = passMinutes
+        self.dailyEntryLimit = dailyEntryLimit
+        self.capBehavior = capBehavior
+        self.overtimeAlertEnabled = overtimeAlertEnabled
+        self.overtimeAlertMinutes = overtimeAlertMinutes
+        self.autoRegisterUnknownApps = autoRegisterUnknownApps
+    }
+
+    public func normalized() -> GlobalRuleDefaults {
+        let base = CountdownModel.clampSeconds(baseHoldSeconds)
+        let step = min(60, max(0, progressiveStepSeconds))
+        let maxHold = max(base, min(180, maxHoldSeconds))
+        let pass = PassStore.clampMinutes(passMinutes)
+        let limit = dailyEntryLimit.map { min(99, max(1, $0)) }
+        let overtime = PassStore.clampMinutes(overtimeAlertMinutes)
+        return GlobalRuleDefaults(
+            baseHoldSeconds: base,
+            progressiveStepSeconds: step,
+            maxHoldSeconds: maxHold,
+            passMinutes: pass,
+            dailyEntryLimit: limit,
+            capBehavior: capBehavior.normalized(),
+            overtimeAlertEnabled: overtimeAlertEnabled,
+            overtimeAlertMinutes: overtime,
+            autoRegisterUnknownApps: autoRegisterUnknownApps
+        )
+    }
+}
+
+public struct AppRule: Codable, Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public var displayName: String
+    public var passKey: String
+    public var isEnabled: Bool
+    public var groupID: UUID?
+    public var baseHoldSeconds: Int
+    public var progressiveStepSeconds: Int
+    public var maxHoldSeconds: Int
+    public var passMinutes: Int
+    public var dailyEntryLimit: Int?
+    public var capBehavior: CapBehavior
+    public var overtimeAlertEnabled: Bool
+    public var overtimeAlertMinutes: Int
+    public var launchURLString: String?
+
+    public init(
+        id: UUID = UUID(),
+        displayName: String,
+        passKey: String? = nil,
+        isEnabled: Bool = true,
+        groupID: UUID? = nil,
+        baseHoldSeconds: Int = CountdownModel.defaultHoldSeconds,
+        progressiveStepSeconds: Int = 5,
+        maxHoldSeconds: Int = 60,
+        passMinutes: Int = PassStore.defaultPassMinutes,
+        dailyEntryLimit: Int? = nil,
+        capBehavior: CapBehavior = .hardBlock,
+        overtimeAlertEnabled: Bool = true,
+        overtimeAlertMinutes: Int = 5,
+        launchURLString: String? = nil
+    ) {
+        let sanitized = AppNameSanitizer.sanitize(displayName)
+        self.id = id
+        self.displayName = sanitized
+        self.passKey = passKey ?? AppNameSanitizer.passKey(for: sanitized)
+        self.isEnabled = isEnabled
+        self.groupID = groupID
+        self.baseHoldSeconds = baseHoldSeconds
+        self.progressiveStepSeconds = progressiveStepSeconds
+        self.maxHoldSeconds = maxHoldSeconds
+        self.passMinutes = passMinutes
+        self.dailyEntryLimit = dailyEntryLimit
+        self.capBehavior = capBehavior
+        self.overtimeAlertEnabled = overtimeAlertEnabled
+        self.overtimeAlertMinutes = overtimeAlertMinutes
+        self.launchURLString = launchURLString
+    }
+
+    public static func fromDefaults(
+        appName: String,
+        defaults: GlobalRuleDefaults,
+        launchURLString: String? = nil
+    ) -> AppRule {
+        let norm = defaults.normalized()
+        let sanitized = AppNameSanitizer.sanitize(appName)
+        return AppRule(
+            displayName: sanitized,
+            passKey: AppNameSanitizer.passKey(for: sanitized),
+            isEnabled: true,
+            groupID: nil,
+            baseHoldSeconds: norm.baseHoldSeconds,
+            progressiveStepSeconds: norm.progressiveStepSeconds,
+            maxHoldSeconds: norm.maxHoldSeconds,
+            passMinutes: norm.passMinutes,
+            dailyEntryLimit: norm.dailyEntryLimit,
+            capBehavior: norm.capBehavior,
+            overtimeAlertEnabled: norm.overtimeAlertEnabled,
+            overtimeAlertMinutes: norm.overtimeAlertMinutes,
+            launchURLString: launchURLString
+        ).normalized()
+    }
+
+    public func normalized() -> AppRule {
+        let sanitized = AppNameSanitizer.sanitize(displayName)
+        let base = CountdownModel.clampSeconds(baseHoldSeconds)
+        let step = min(60, max(0, progressiveStepSeconds))
+        let maxHold = max(base, min(180, maxHoldSeconds))
+        let pass = PassStore.clampMinutes(passMinutes)
+        let limit = dailyEntryLimit.map { min(99, max(1, $0)) }
+        let overtime = PassStore.clampMinutes(overtimeAlertMinutes)
+        let trimmedURL = launchURLString?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanURL = (trimmedURL?.isEmpty == false) ? trimmedURL : nil
+
+        return AppRule(
+            id: id,
+            displayName: sanitized,
+            passKey: AppNameSanitizer.passKey(for: sanitized),
+            isEnabled: isEnabled,
+            groupID: groupID,
+            baseHoldSeconds: base,
+            progressiveStepSeconds: step,
+            maxHoldSeconds: maxHold,
+            passMinutes: pass,
+            dailyEntryLimit: limit,
+            capBehavior: capBehavior.normalized(),
+            overtimeAlertEnabled: overtimeAlertEnabled,
+            overtimeAlertMinutes: overtime,
+            launchURLString: cleanURL
+        )
+    }
+}
+
+public struct AppGroup: Codable, Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public var name: String
+    public var isEnabled: Bool
+    public var dailyEntryLimit: Int
+    public var capBehavior: CapBehavior
+    public var shareProgressiveFriction: Bool
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        isEnabled: Bool = true,
+        dailyEntryLimit: Int = 5,
+        capBehavior: CapBehavior = .hardBlock,
+        shareProgressiveFriction: Bool = false
+    ) {
+        self.id = id
+        self.name = name
+        self.isEnabled = isEnabled
+        self.dailyEntryLimit = dailyEntryLimit
+        self.capBehavior = capBehavior
+        self.shareProgressiveFriction = shareProgressiveFriction
+    }
+
+    public func normalized() -> AppGroup {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let safeName = trimmed.isEmpty ? "Grupo" : String(trimmed.prefix(40))
+        return AppGroup(
+            id: id,
+            name: safeName,
+            isEnabled: isEnabled,
+            dailyEntryLimit: min(99, max(1, dailyEntryLimit)),
+            capBehavior: capBehavior.normalized(),
+            shareProgressiveFriction: shareProgressiveFriction
+        )
+    }
+}
+
+public enum ScheduleTarget: Codable, Equatable, Sendable {
+    case allApps
+    case selection(appIDs: Set<UUID>, groupIDs: Set<UUID>)
+}
+
+public enum ScheduleEnforcement: Codable, Equatable, Sendable {
+    case hardBlock
+    case strictHold(seconds: Int)
+
+    public static let minStrictHoldSeconds = 5
+    public static let maxStrictHoldSeconds = 180
+    public static let defaultStrictHoldSeconds = 30
+
+    public func normalized() -> ScheduleEnforcement {
+        switch self {
+        case .hardBlock:
+            return .hardBlock
+        case let .strictHold(seconds):
+            return .strictHold(seconds: min(Self.maxStrictHoldSeconds, max(Self.minStrictHoldSeconds, seconds)))
+        }
+    }
+}
+
+public struct ProtectedSchedule: Codable, Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public var name: String
+    public var isEnabled: Bool
+    /// Calendar weekday integers: 1 = Sunday ... 7 = Saturday
+    public var weekdays: Set<Int>
+    /// 0...1439
+    public var startMinuteOfDay: Int
+    /// 0...1439
+    public var endMinuteOfDay: Int
+    public var targetScope: ScheduleTarget
+    public var enforcement: ScheduleEnforcement
+
+    public static let allWeekdays: Set<Int> = [1, 2, 3, 4, 5, 6, 7]
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        isEnabled: Bool = true,
+        weekdays: Set<Int> = ProtectedSchedule.allWeekdays,
+        startMinuteOfDay: Int = 9 * 60,
+        endMinuteOfDay: Int = 18 * 60,
+        targetScope: ScheduleTarget = .allApps,
+        enforcement: ScheduleEnforcement = .hardBlock
+    ) {
+        self.id = id
+        self.name = name
+        self.isEnabled = isEnabled
+        self.weekdays = weekdays
+        self.startMinuteOfDay = startMinuteOfDay
+        self.endMinuteOfDay = endMinuteOfDay
+        self.targetScope = targetScope
+        self.enforcement = enforcement
+    }
+
+    public func normalized() -> ProtectedSchedule {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let safeName = trimmed.isEmpty ? "Horario" : String(trimmed.prefix(40))
+        let validDays = Set(weekdays.filter { (1...7).contains($0) })
+        return ProtectedSchedule(
+            id: id,
+            name: safeName,
+            isEnabled: isEnabled,
+            weekdays: validDays.isEmpty ? Self.allWeekdays : validDays,
+            startMinuteOfDay: min(1439, max(0, startMinuteOfDay)),
+            endMinuteOfDay: min(1439, max(0, endMinuteOfDay)),
+            targetScope: targetScope,
+            enforcement: enforcement.normalized()
+        )
+    }
+
+    public var isOvernight: Bool {
+        startMinuteOfDay > endMinuteOfDay
+    }
+}
+
+public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
+    public var schemaVersion: Int
+    public var defaults: GlobalRuleDefaults
+    public var apps: [AppRule]
+    public var groups: [AppGroup]
+    public var schedules: [ProtectedSchedule]
+
+    public init(
+        schemaVersion: Int = 1,
+        defaults: GlobalRuleDefaults = GlobalRuleDefaults(),
+        apps: [AppRule] = [],
+        groups: [AppGroup] = [],
+        schedules: [ProtectedSchedule] = []
+    ) {
+        self.schemaVersion = schemaVersion
+        self.defaults = defaults
+        self.apps = apps
+        self.groups = groups
+        self.schedules = schedules
+    }
+
+    public static func initialSeed() -> ScreenFrictionConfig {
+        let binance = AppRule(
+            displayName: "Binance",
+            isEnabled: true,
+            groupID: nil,
+            baseHoldSeconds: 10,
+            progressiveStepSeconds: 5,
+            maxHoldSeconds: 60,
+            passMinutes: 5,
+            dailyEntryLimit: 3,
+            capBehavior: .hardBlock,
+            overtimeAlertEnabled: true,
+            overtimeAlertMinutes: 5,
+            launchURLString: "https://app.binance.com/"
+        ).normalized()
+
+        return ScreenFrictionConfig(
+            schemaVersion: 1,
+            defaults: GlobalRuleDefaults().normalized(),
+            apps: [binance],
+            groups: [],
+            schedules: []
+        )
+    }
+}
+
+public enum UsageEventKind: String, Codable, Equatable, Sendable {
+    case resisted
+    case entered
+    case emergencyEntered
+    case blockedByCap
+    case blockedBySchedule
+
+    public var countsAsEntry: Bool {
+        self == .entered || self == .emergencyEntered
+    }
+
+    public var countsAsResisted: Bool {
+        self == .resisted || self == .blockedByCap || self == .blockedBySchedule
+    }
+}
+
+public struct UsageEvent: Codable, Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let timestamp: Date
+    public let dayKey: String
+    public let passKey: String
+    public let appName: String
+    public let groupID: UUID?
+    public let kind: UsageEventKind
+    public let holdSecondsWaited: Int
+    public let passMinutesGranted: Int?
+    public var measuredDurationSeconds: Int?
+
+    public init(
+        id: UUID = UUID(),
+        timestamp: Date,
+        dayKey: String,
+        passKey: String,
+        appName: String,
+        groupID: UUID? = nil,
+        kind: UsageEventKind,
+        holdSecondsWaited: Int,
+        passMinutesGranted: Int? = nil,
+        measuredDurationSeconds: Int? = nil
+    ) {
+        self.id = id
+        self.timestamp = timestamp
+        self.dayKey = dayKey
+        self.passKey = passKey
+        self.appName = appName
+        self.groupID = groupID
+        self.kind = kind
+        self.holdSecondsWaited = max(0, holdSecondsWaited)
+        self.passMinutesGranted = passMinutesGranted
+        self.measuredDurationSeconds = measuredDurationSeconds
+    }
+}
+
+public struct OpenAppSession: Codable, Equatable, Sendable {
+    public let passKey: String
+    public let eventID: UUID
+    public var segmentStartedAt: Date?
+    public var accumulatedSeconds: Int
+
+    public init(
+        passKey: String,
+        eventID: UUID,
+        segmentStartedAt: Date?,
+        accumulatedSeconds: Int = 0
+    ) {
+        self.passKey = passKey
+        self.eventID = eventID
+        self.segmentStartedAt = segmentStartedAt
+        self.accumulatedSeconds = max(0, accumulatedSeconds)
+    }
+}
