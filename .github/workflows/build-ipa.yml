@@ -11,17 +11,78 @@ permissions:
   contents: read
 
 jobs:
-  build-and-test:
+  build-ipa:
     runs-on: macos-26-intel
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Show Xcode and Simulator runtimes
+      - name: Install XcodeGen and generate Xcode project
         run: |
-          xcodebuild -version
-          xcrun simctl list runtimes
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            mkdir -p "$RUNNER_TEMP/xcodegen-pkg" "$RUNNER_TEMP/xcodegen-prefix"
+            if curl -fsSL --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o "$RUNNER_TEMP/xcodegen.zip" \
+              && unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen-pkg" \
+              && "$RUNNER_TEMP/xcodegen-pkg/xcodegen/install.sh" "$RUNNER_TEMP/xcodegen-prefix"; then
+              export PATH="$RUNNER_TEMP/xcodegen-prefix/bin:$PATH"
+            fi
+          fi
+          xcodegen --version || brew install xcodegen
+          xcodegen generate
+
+      - name: Build unsigned Release .app
+        run: |
+          xcodebuild build \
+            -project ScreenFriction.xcodeproj \
+            -scheme ScreenFriction \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package and verify ScreenFriction.ipa
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/ScreenFriction.app"
+          test -d "$APP_PATH"
+          plutil -p "$APP_PATH/Info.plist"
+          python3 - "$APP_PATH/Info.plist" <<'PY'
+          import plistlib, sys
+          with open(sys.argv[1], "rb") as f:
+              info = plistlib.load(f)
+          assert info.get("UIDeviceFamily") == [1], f"Unexpected UIDeviceFamily: {info.get('UIDeviceFamily')}"
+          assert info.get("CFBundleShortVersionString") == "2.5.0", f"Unexpected version: {info.get('CFBundleShortVersionString')}"
+          assert "UIUserInterfaceStyle" not in info, f"Unexpected forced UIUserInterfaceStyle: {info.get('UIUserInterfaceStyle')}"
+          assert info.get("UISupportedInterfaceOrientations") == ["UIInterfaceOrientationPortrait"], f"Unexpected orientations: {info.get('UISupportedInterfaceOrientations')}"
+          assert info.get("LSApplicationQueriesSchemes") == ["shortcuts"], f"Unexpected schemes: {info.get('LSApplicationQueriesSchemes')}"
+          print("Info.plist constraints verified:", info["UIDeviceFamily"], info["CFBundleShortVersionString"])
+          PY
+          rm -rf Payload ScreenFriction.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry ScreenFriction.ipa Payload
+          unzip -l ScreenFriction.ipa | grep -q "Payload/ScreenFriction.app/Info.plist"
+          unzip -l ScreenFriction.ipa | grep -q "Payload/ScreenFriction.app/ScreenFriction"
+          unzip -l ScreenFriction.ipa | grep -q "Payload/ScreenFriction.app/Metadata.appintents/"
+          ls -lh ScreenFriction.ipa
+
+      - name: Upload ScreenFriction.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScreenFriction-ipa
+          path: ScreenFriction.ipa
+          retention-days: 30
+
+  unit-tests:
+    runs-on: macos-26
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Install XcodeGen and generate Xcode project
         run: |
@@ -71,47 +132,3 @@ jobs:
             -scheme ScreenFriction \
             -destination "id=${SIMULATOR_UDID}" \
             -resultBundlePath build/TestResults.xcresult
-
-      - name: Build unsigned Release .app
-        run: |
-          xcodebuild build \
-            -project ScreenFriction.xcodeproj \
-            -scheme ScreenFriction \
-            -configuration Release \
-            -sdk iphoneos \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=""
-
-      - name: Package and verify ScreenFriction.ipa
-        run: |
-          APP_PATH="build/Build/Products/Release-iphoneos/ScreenFriction.app"
-          test -d "$APP_PATH"
-          plutil -p "$APP_PATH/Info.plist"
-          python3 - "$APP_PATH/Info.plist" <<'PY'
-          import plistlib, sys
-          with open(sys.argv[1], "rb") as f:
-              info = plistlib.load(f)
-          assert info.get("UIDeviceFamily") == [1], f"Unexpected UIDeviceFamily: {info.get('UIDeviceFamily')}"
-          assert info.get("CFBundleShortVersionString") == "2.5.0", f"Unexpected version: {info.get('CFBundleShortVersionString')}"
-          assert "UIUserInterfaceStyle" not in info, f"Unexpected forced UIUserInterfaceStyle: {info.get('UIUserInterfaceStyle')}"
-          assert info.get("UISupportedInterfaceOrientations") == ["UIInterfaceOrientationPortrait"], f"Unexpected orientations: {info.get('UISupportedInterfaceOrientations')}"
-          assert info.get("LSApplicationQueriesSchemes") == ["shortcuts"], f"Unexpected schemes: {info.get('LSApplicationQueriesSchemes')}"
-          print("Info.plist constraints verified:", info["UIDeviceFamily"], info["CFBundleShortVersionString"])
-          PY
-          rm -rf Payload ScreenFriction.ipa
-          mkdir -p Payload
-          cp -R "$APP_PATH" Payload/
-          zip -qry ScreenFriction.ipa Payload
-          unzip -l ScreenFriction.ipa | grep -q "Payload/ScreenFriction.app/Info.plist"
-          unzip -l ScreenFriction.ipa | grep -q "Payload/ScreenFriction.app/ScreenFriction"
-          unzip -l ScreenFriction.ipa | grep -q "Payload/ScreenFriction.app/Metadata.appintents/"
-          ls -lh ScreenFriction.ipa
-
-      - name: Upload ScreenFriction.ipa artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ScreenFriction-ipa
-          path: ScreenFriction.ipa
-          retention-days: 30

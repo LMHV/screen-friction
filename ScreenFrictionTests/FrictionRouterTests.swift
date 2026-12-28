@@ -787,15 +787,17 @@ final class FrictionRouterTests: XCTestCase {
 
         // CoreHaptics breathing session lifecycle: starts on appear, scoped disappear ignores stale session IDs,
         // hard-blocked sessions never start breathing, and disable/background/clearSession all stop cleanly
+        // (Use "Instagram" since "Binance" is currently in active cooldown above.)
         h.router.saveGuidedBreathingEnabled(true)
-        let firstPreview = h.router.startPreviewPause(for: "Binance")
+        let firstPreview = h.router.startPreviewPause(for: "Instagram")
+        XCTAssertFalse(firstPreview.isHardBlocked)
         let startsBefore = h.haptics.startedBreathingDurations.count
         let stopsBefore = h.haptics.stoppedBreathingCount
         h.router.handleBreathingSessionAppear(sessionID: firstPreview.id)
         XCTAssertEqual(h.haptics.startedBreathingDurations.count, startsBefore + 1)
 
         // Replacement session starts before stale onDisappear fires -> stale onDisappear MUST NOT stop new haptics
-        let replacementPreview = h.router.startPreviewPause(for: "Binance")
+        let replacementPreview = h.router.startPreviewPause(for: "Instagram")
         h.router.handleBreathingSessionAppear(sessionID: replacementPreview.id)
         XCTAssertEqual(h.haptics.startedBreathingDurations.count, startsBefore + 2)
         h.router.handleBreathingSessionDisappear(sessionID: firstPreview.id)
@@ -810,12 +812,12 @@ final class FrictionRouterTests: XCTestCase {
         h.router.clearSession(id: replacementPreview.id)
         XCTAssertEqual(h.haptics.stoppedBreathingCount, stopsBefore + 2)
 
-        let bgSession = h.router.startPreviewPause(for: "Binance")
+        let bgSession = h.router.startPreviewPause(for: "Instagram")
         h.router.handleBreathingSessionAppear(sessionID: bgSession.id)
         h.router.handleSceneBackground()
         XCTAssertEqual(h.haptics.stoppedBreathingCount, stopsBefore + 3)
 
-        let disableSession = h.router.startPreviewPause(for: "Binance")
+        let disableSession = h.router.startPreviewPause(for: "Instagram")
         h.router.handleBreathingSessionAppear(sessionID: disableSession.id)
         h.router.saveGuidedBreathingEnabled(false)
         XCTAssertEqual(h.haptics.stoppedBreathingCount, stopsBefore + 4)
