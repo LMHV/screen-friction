@@ -15,6 +15,7 @@ public enum AppLaunchCatalog: Sendable {
 
     public static let presets: [AppPreset] = [
         AppPreset(displayName: "Binance", launchURLString: "https://app.binance.com/"),
+        AppPreset(displayName: "Lemon Cash", launchURLString: "https://lemon.me/app/"),
         AppPreset(displayName: "Instagram", launchURLString: "https://www.instagram.com/"),
         AppPreset(displayName: "X", launchURLString: "https://x.com/"),
         AppPreset(displayName: "YouTube", launchURLString: "https://www.youtube.com/"),

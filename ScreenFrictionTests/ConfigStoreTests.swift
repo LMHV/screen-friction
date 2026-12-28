@@ -202,4 +202,53 @@ final class ConfigStoreTests: XCTestCase {
             XCTFail("Expected schedule selection rewritten to surviving app ID")
         }
     }
+
+    func testLegacyV201ConfigWithoutSettingsLockDecodesWithoutDataLossAndLemonCashPresetMatches() throws {
+        let dir = Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let legacyJSON = """
+        {
+          "apps": [
+            {
+              "baseHoldSeconds": 20,
+              "capBehavior": { "hardBlock": {} },
+              "dailyEntryLimit": 10,
+              "displayName": "Lemon Cash",
+              "id": "11111111-1111-1111-1111-111111111111",
+              "isEnabled": true,
+              "maxHoldSeconds": 60,
+              "overtimeAlertEnabled": true,
+              "overtimeAlertMinutes": 5,
+              "passKey": "lemon-cash",
+              "passMinutes": 10,
+              "progressiveStepSeconds": 30
+            }
+          ],
+          "defaults": {
+            "autoRegisterUnknownApps": true,
+            "baseHoldSeconds": 10,
+            "capBehavior": { "hardBlock": {} },
+            "maxHoldSeconds": 60,
+            "overtimeAlertEnabled": true,
+            "overtimeAlertMinutes": 5,
+            "passMinutes": 5,
+            "progressiveStepSeconds": 5
+          },
+          "groups": [],
+          "schedules": [],
+          "schemaVersion": 1
+        }
+        """
+        try Data(legacyJSON.utf8).write(to: dir.appendingPathComponent("config.json"))
+
+        let store = ConfigStore(directoryURL: dir)
+        let loaded = store.load()
+
+        XCTAssertEqual(loaded.apps.count, 1)
+        XCTAssertEqual(loaded.apps[0].displayName, "Lemon Cash")
+        XCTAssertEqual(loaded.apps[0].dailyEntryLimit, 10)
+        XCTAssertFalse(loaded.settingsLock.isEnabled)
+        XCTAssertEqual(AppLaunchCatalog.preset(for: "Lemon Cash")?.launchURLString, "https://lemon.me/app/")
+    }
 }

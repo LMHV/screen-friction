@@ -296,25 +296,136 @@ public struct ProtectedSchedule: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
+public enum SettingsLockMode: String, Codable, CaseIterable, Identifiable, Equatable, Sendable {
+    case scheduledWindow
+    case cooldown
+    case windowOrCooldown
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .scheduledWindow: return "Ventana"
+        case .cooldown: return "Espera"
+        case .windowOrCooldown: return "Ambos"
+        }
+    }
+}
+
+public struct SettingsLockConfig: Codable, Equatable, Sendable {
+    public static let minCooldownMinutes = 5
+    public static let maxCooldownMinutes = 4320 // 72 hours
+    public static let defaultCooldownMinutes = 60
+    public static let minUnlockWindowMinutes = 5
+    public static let maxUnlockWindowMinutes = 120
+    public static let defaultUnlockWindowMinutes = 15
+
+    public var isEnabled: Bool
+    public var mode: SettingsLockMode
+    /// Calendar weekday integers: 1 = Sunday ... 7 = Saturday
+    public var weekdays: Set<Int>
+    /// 0...1439
+    public var startMinuteOfDay: Int
+    /// 0...1439
+    public var endMinuteOfDay: Int
+    /// 5...4320 (5 min to 72 hours)
+    public var cooldownDelayMinutes: Int
+    /// 5...120
+    public var unlockWindowMinutes: Int
+    public var pendingUnlockAt: Date?
+    public var unlockedUntil: Date?
+
+    public init(
+        isEnabled: Bool = false,
+        mode: SettingsLockMode = .scheduledWindow,
+        weekdays: Set<Int> = [1],
+        startMinuteOfDay: Int = 10 * 60,
+        endMinuteOfDay: Int = 12 * 60,
+        cooldownDelayMinutes: Int = SettingsLockConfig.defaultCooldownMinutes,
+        unlockWindowMinutes: Int = SettingsLockConfig.defaultUnlockWindowMinutes,
+        pendingUnlockAt: Date? = nil,
+        unlockedUntil: Date? = nil
+    ) {
+        self.isEnabled = isEnabled
+        self.mode = mode
+        self.weekdays = weekdays
+        self.startMinuteOfDay = startMinuteOfDay
+        self.endMinuteOfDay = endMinuteOfDay
+        self.cooldownDelayMinutes = cooldownDelayMinutes
+        self.unlockWindowMinutes = unlockWindowMinutes
+        self.pendingUnlockAt = pendingUnlockAt
+        self.unlockedUntil = unlockedUntil
+    }
+
+    public var supportsScheduledWindow: Bool {
+        mode == .scheduledWindow || mode == .windowOrCooldown
+    }
+
+    public var supportsCooldown: Bool {
+        mode == .cooldown || mode == .windowOrCooldown
+    }
+
+    public var isOvernight: Bool {
+        startMinuteOfDay > endMinuteOfDay
+    }
+
+    public func normalized() -> SettingsLockConfig {
+        let validDays = Set(weekdays.filter { (1...7).contains($0) })
+        return SettingsLockConfig(
+            isEnabled: isEnabled,
+            mode: mode,
+            weekdays: validDays.isEmpty ? [1] : validDays,
+            startMinuteOfDay: min(1439, max(0, startMinuteOfDay)),
+            endMinuteOfDay: min(1439, max(0, endMinuteOfDay)),
+            cooldownDelayMinutes: min(Self.maxCooldownMinutes, max(Self.minCooldownMinutes, cooldownDelayMinutes)),
+            unlockWindowMinutes: min(Self.maxUnlockWindowMinutes, max(Self.minUnlockWindowMinutes, unlockWindowMinutes)),
+            pendingUnlockAt: isEnabled && supportsCooldown ? pendingUnlockAt : nil,
+            unlockedUntil: isEnabled && supportsCooldown ? unlockedUntil : nil
+        )
+    }
+}
+
 public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
     public var schemaVersion: Int
     public var defaults: GlobalRuleDefaults
     public var apps: [AppRule]
     public var groups: [AppGroup]
     public var schedules: [ProtectedSchedule]
+    public var settingsLock: SettingsLockConfig
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion
+        case defaults
+        case apps
+        case groups
+        case schedules
+        case settingsLock
+    }
 
     public init(
         schemaVersion: Int = 1,
         defaults: GlobalRuleDefaults = GlobalRuleDefaults(),
         apps: [AppRule] = [],
         groups: [AppGroup] = [],
-        schedules: [ProtectedSchedule] = []
+        schedules: [ProtectedSchedule] = [],
+        settingsLock: SettingsLockConfig = SettingsLockConfig()
     ) {
         self.schemaVersion = schemaVersion
         self.defaults = defaults
         self.apps = apps
         self.groups = groups
         self.schedules = schedules
+        self.settingsLock = settingsLock
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
+        self.defaults = try container.decodeIfPresent(GlobalRuleDefaults.self, forKey: .defaults) ?? GlobalRuleDefaults()
+        self.apps = try container.decodeIfPresent([AppRule].self, forKey: .apps) ?? []
+        self.groups = try container.decodeIfPresent([AppGroup].self, forKey: .groups) ?? []
+        self.schedules = try container.decodeIfPresent([ProtectedSchedule].self, forKey: .schedules) ?? []
+        self.settingsLock = try container.decodeIfPresent(SettingsLockConfig.self, forKey: .settingsLock) ?? SettingsLockConfig()
     }
 
     public static func initialSeed() -> ScreenFrictionConfig {
@@ -338,7 +449,8 @@ public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
             defaults: GlobalRuleDefaults().normalized(),
             apps: [binance],
             groups: [],
-            schedules: []
+            schedules: [],
+            settingsLock: SettingsLockConfig()
         )
     }
 }
