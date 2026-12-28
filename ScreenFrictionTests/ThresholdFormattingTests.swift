@@ -87,4 +87,19 @@ final class ThresholdFormattingTests: XCTestCase {
             "10 s (+5 s) · pase 5 min · enfriamiento 15 min · aviso 5 min"
         )
     }
+
+    func testAppBuildInfoDisplayLabelHandlesSHAAndWhitespaceCleanly() {
+        let withSHA = AppBuildInfo(version: "2.6.0", build: "9", commitSHA: "a1b2c3d")
+        XCTAssertEqual(withSHA.displayLabel, "ScreenFriction · v2.6.0 (9 · a1b2c3d)")
+
+        let withoutSHA = AppBuildInfo(version: "2.6.0", build: "9", commitSHA: nil)
+        XCTAssertEqual(withoutSHA.displayLabel, "ScreenFriction · v2.6.0 (9)")
+
+        let blankSHA = AppBuildInfo(version: " 2.6.0 ", build: " 9 ", commitSHA: "   ")
+        XCTAssertNil(blankSHA.commitSHA)
+        XCTAssertEqual(blankSHA.displayLabel, "ScreenFriction · v2.6.0 (9)")
+
+        let fallback = AppBuildInfo(version: "", build: " ", commitSHA: "")
+        XCTAssertEqual(fallback.displayLabel, "ScreenFriction · v0.0.0 (0)")
+    }
 }

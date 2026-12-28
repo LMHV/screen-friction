@@ -1,12 +1,5 @@
 import SwiftUI
 
-public enum MainTab: Hashable, Sendable {
-    case today
-    case rules
-    case metrics
-    case settings
-}
-
 public struct MainTabView: View {
     public let router: FrictionRouter
     @Binding private var selectedTab: MainTab

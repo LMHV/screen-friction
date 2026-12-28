@@ -92,12 +92,25 @@ public extension NotificationCenterProxy {
 public struct SystemNotificationCenterProxy: NotificationCenterProxy {
     public nonisolated init() {}
 
+    /// `UNUserNotificationCenter.current()` throws an Objective-C exception in non-bundled macOS `swift test` processes.
+    internal static var isNotificationCenterAvailable: Bool {
+        #if os(macOS)
+        return Bundle.main.bundleURL.pathExtension == "app"
+        #else
+        return true
+        #endif
+    }
+
     public func authorizationStatus() async -> NotificationAuthState {
+        guard Self.isNotificationCenterAvailable else { return .notDetermined }
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         return Self.mapAuthState(settings.authorizationStatus)
     }
 
     public func diagnostics() async -> NotificationDiagnostics {
+        guard Self.isNotificationCenterAvailable else {
+            return NotificationDiagnostics(authState: .notDetermined)
+        }
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         let authState = Self.mapAuthState(settings.authorizationStatus)
         let bannerStyle: NotificationBannerStyle
@@ -120,7 +133,8 @@ public struct SystemNotificationCenterProxy: NotificationCenterProxy {
     }
 
     public func requestAuthorization() async -> Bool {
-        (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
+        guard Self.isNotificationCenterAvailable else { return false }
+        return (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
     }
 
     public func addNotification(
@@ -147,6 +161,7 @@ public struct SystemNotificationCenterProxy: NotificationCenterProxy {
         categoryIdentifier: String?,
         userInfo: [String: String]
     ) async {
+        guard Self.isNotificationCenterAvailable else { return }
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: [identifier])
 
@@ -176,17 +191,23 @@ public struct SystemNotificationCenterProxy: NotificationCenterProxy {
     }
 
     public func removePendingNotifications(identifiers: [String]) {
+        guard Self.isNotificationCenterAvailable else { return }
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: identifiers)
     }
 
     public func removeDeliveredNotifications(identifiers: [String]) {
+        guard Self.isNotificationCenterAvailable else { return }
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: identifiers)
     }
 
     private static func mapAuthState(_ status: UNAuthorizationStatus) -> NotificationAuthState {
         switch status {
-        case .authorized, .provisional, .ephemeral:
+        case .authorized, .provisional:
             return .authorized
+        #if os(iOS)
+        case .ephemeral:
+            return .authorized
+        #endif
         case .denied:
             return .denied
         case .notDetermined:
@@ -376,6 +397,7 @@ public final class ScreenFrictionNotificationDelegate: NSObject, UNUserNotificat
     }
 
     public func install() {
+        guard SystemNotificationCenterProxy.isNotificationCenterAvailable else { return }
         let center = UNUserNotificationCenter.current()
         let endSessionAction = UNNotificationAction(
             identifier: OvertimeNotificationManager.endSessionActionIdentifier,

@@ -1,4 +1,4 @@
-import UIKit
+import Foundation
 import XCTest
 @testable import ScreenFriction
 
@@ -12,12 +12,8 @@ private final class MockURLOpener: URLOpening {
     var results: [Bool] = []
     private(set) var calls: [Call] = []
 
-    func open(
-        _ url: URL,
-        options: [UIApplication.OpenExternalURLOptionsKey: Any]
-    ) async -> Bool {
-        let universalOnly = (options[.universalLinksOnly] as? Bool) ?? false
-        calls.append(Call(url: url, universalLinksOnly: universalOnly))
+    func open(_ url: URL, universalLinksOnly: Bool) async -> Bool {
+        calls.append(Call(url: url, universalLinksOnly: universalLinksOnly))
         if !results.isEmpty {
             return results.removeFirst()
         }

@@ -1,11 +1,11 @@
+import Foundation
+#if canImport(UIKit)
 import UIKit
+#endif
 
 @MainActor
 public protocol URLOpening: Sendable {
-    func open(
-        _ url: URL,
-        options: [UIApplication.OpenExternalURLOptionsKey: Any]
-    ) async -> Bool
+    func open(_ url: URL, universalLinksOnly: Bool) async -> Bool
 }
 
 @MainActor
@@ -23,11 +23,15 @@ public struct SystemURLOpener: URLOpening {
     public nonisolated init() {}
 
     @MainActor
-    public func open(
-        _ url: URL,
-        options: [UIApplication.OpenExternalURLOptionsKey: Any]
-    ) async -> Bool {
-        await UIApplication.shared.open(url, options: options)
+    public func open(_ url: URL, universalLinksOnly: Bool) async -> Bool {
+        #if canImport(UIKit)
+        let options: [UIApplication.OpenExternalURLOptionsKey: Any] = universalLinksOnly
+            ? [.universalLinksOnly: true]
+            : [:]
+        return await UIApplication.shared.open(url, options: options)
+        #else
+        return false
+        #endif
     }
 }
 
@@ -36,11 +40,13 @@ public struct SystemAppSuspender: AppSuspending {
 
     @MainActor
     public func suspend() {
+        #if canImport(UIKit)
         UIControl().sendAction(
             NSSelectorFromString("suspend"),
             to: UIApplication.shared,
             for: nil
         )
+        #endif
     }
 }
 
@@ -85,18 +91,15 @@ public struct AppExitCoordinator: AppExitCoordinating {
            let url = URL(string: raw),
            let scheme = url.scheme?.lowercased()
         {
-            let options: [UIApplication.OpenExternalURLOptionsKey: Any] =
-                (scheme == "http" || scheme == "https")
-                    ? [.universalLinksOnly: true]
-                    : [:]
-            let opened = await urlOpener.open(url, options: options)
+            let universalOnly = (scheme == "http" || scheme == "https")
+            let opened = await urlOpener.open(url, universalLinksOnly: universalOnly)
             if opened {
                 return
             }
         }
 
         if let fallbackURL = Self.returnShortcutURL(for: sanitized) {
-            _ = await urlOpener.open(fallbackURL, options: [:])
+            _ = await urlOpener.open(fallbackURL, universalLinksOnly: false)
         }
     }
 }
