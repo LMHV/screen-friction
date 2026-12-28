@@ -463,37 +463,150 @@ public final class FrictionRouter {
         return usageLogStore.entriesToday(forGroupMemberPassKeys: memberKeys, on: clock())
     }
 
+    public func settingsLockState(at now: Date? = nil) -> SettingsLockState {
+        _ = configRevision
+        let config = configStore.load()
+        return SettingsLockEngine.state(
+            for: config.settingsLock,
+            at: now ?? clock(),
+            calendar: calendar
+        )
+    }
+
+    public func canModifyExistingRules(at now: Date? = nil) -> Bool {
+        settingsLockState(at: now).isModificationAllowed
+    }
+
+    public func saveSettingsLock(_ lock: SettingsLockConfig) {
+        let now = clock()
+        let config = configStore.load()
+        guard SettingsLockEngine.state(for: config.settingsLock, at: now, calendar: calendar).isModificationAllowed else {
+            return
+        }
+        var sanitized = lock
+        sanitized.pendingUnlockAt = nil
+        sanitized.unlockedUntil = nil
+        configStore.updateSettingsLock(sanitized.normalized())
+        overtimeAlerts.cancelSettingsUnlockReadyAlert()
+        configRevision += 1
+    }
+
+    public func requestSettingsUnlock() async {
+        let now = clock()
+        var lock = configStore.load().settingsLock.normalized()
+        guard lock.isEnabled, lock.supportsCooldown else { return }
+        guard case .locked(_, pendingUnlockAt: nil) = SettingsLockEngine.state(
+            for: lock,
+            at: now,
+            calendar: calendar
+        ) else {
+            return
+        }
+        let delaySeconds = TimeInterval(lock.cooldownDelayMinutes * 60)
+        lock.pendingUnlockAt = now.addingTimeInterval(delaySeconds)
+        lock.unlockedUntil = nil
+        configStore.updateSettingsLock(lock)
+        configRevision += 1
+        await overtimeAlerts.scheduleSettingsUnlockReadyAlert(afterSeconds: delaySeconds)
+    }
+
+    public func cancelPendingSettingsUnlock() {
+        var lock = configStore.load().settingsLock.normalized()
+        guard lock.pendingUnlockAt != nil else { return }
+        lock.pendingUnlockAt = nil
+        configStore.updateSettingsLock(lock)
+        overtimeAlerts.cancelSettingsUnlockReadyAlert()
+        configRevision += 1
+    }
+
+    public func activateCooldownUnlock() {
+        let now = clock()
+        var lock = configStore.load().settingsLock.normalized()
+        guard SettingsLockEngine.state(for: lock, at: now, calendar: calendar) == .cooldownReady else {
+            return
+        }
+        lock.pendingUnlockAt = nil
+        lock.unlockedUntil = now.addingTimeInterval(TimeInterval(lock.unlockWindowMinutes * 60))
+        configStore.updateSettingsLock(lock)
+        overtimeAlerts.cancelSettingsUnlockReadyAlert()
+        configRevision += 1
+    }
+
+    public func lockSettingsNow() {
+        let now = clock()
+        var lock = configStore.load().settingsLock.normalized()
+        guard case .unlocked(.cooldownWindow) = SettingsLockEngine.state(
+            for: lock,
+            at: now,
+            calendar: calendar
+        ) else {
+            return
+        }
+        lock.unlockedUntil = nil
+        lock.pendingUnlockAt = nil
+        configStore.updateSettingsLock(lock)
+        overtimeAlerts.cancelSettingsUnlockReadyAlert()
+        configRevision += 1
+    }
+
     public func saveApp(_ rule: AppRule) {
-        configStore.upsertApp(rule)
+        let normalized = rule.normalized()
+        let config = configStore.load()
+        if !SettingsLockEngine.state(for: config.settingsLock, at: clock(), calendar: calendar).isModificationAllowed {
+            let exists = config.apps.contains { $0.id == normalized.id || $0.passKey == normalized.passKey }
+            guard !exists else { return }
+        }
+        configStore.upsertApp(normalized)
         configRevision += 1
     }
 
     public func deleteApp(id: UUID) {
+        guard canModifyExistingRules() else { return }
         configStore.deleteApp(id: id)
         configRevision += 1
     }
 
     public func saveGroup(_ group: AppGroup, memberAppIDs: Set<UUID>) {
-        configStore.upsertGroup(group, memberAppIDs: memberAppIDs)
+        let normalized = group.normalized()
+        let config = configStore.load()
+        let effectiveMembers: Set<UUID>
+        if !SettingsLockEngine.state(for: config.settingsLock, at: clock(), calendar: calendar).isModificationAllowed {
+            let exists = config.groups.contains { $0.id == normalized.id }
+            guard !exists else { return }
+            let unassignedIDs = Set(config.apps.filter { $0.groupID == nil }.map(\.id))
+            effectiveMembers = memberAppIDs.intersection(unassignedIDs)
+        } else {
+            effectiveMembers = memberAppIDs
+        }
+        configStore.upsertGroup(normalized, memberAppIDs: effectiveMembers)
         configRevision += 1
     }
 
     public func deleteGroup(id: UUID) {
+        guard canModifyExistingRules() else { return }
         configStore.deleteGroup(id: id)
         configRevision += 1
     }
 
     public func saveSchedule(_ schedule: ProtectedSchedule) {
-        configStore.upsertSchedule(schedule)
+        let normalized = schedule.normalized()
+        let config = configStore.load()
+        if !SettingsLockEngine.state(for: config.settingsLock, at: clock(), calendar: calendar).isModificationAllowed {
+            let exists = config.schedules.contains { $0.id == normalized.id }
+            guard !exists else { return }
+        }
+        configStore.upsertSchedule(normalized)
         configRevision += 1
     }
 
     public func deleteSchedule(id: UUID) {
+        guard canModifyExistingRules() else { return }
         configStore.deleteSchedule(id: id)
         configRevision += 1
     }
 
     public func saveDefaults(_ defaults: GlobalRuleDefaults) {
+        guard canModifyExistingRules() else { return }
         configStore.updateDefaults(defaults)
         configRevision += 1
     }

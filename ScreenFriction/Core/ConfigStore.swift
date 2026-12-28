@@ -202,6 +202,14 @@ public final class ConfigStore: @unchecked Sendable {
         }
     }
 
+    public func updateSettingsLock(_ settingsLock: SettingsLockConfig) {
+        withLock {
+            var config = loadLocked()
+            config.settingsLock = settingsLock.normalized()
+            saveLocked(config)
+        }
+    }
+
     private func withLock<T>(_ body: () -> T) -> T {
         lock.lock()
         defer { lock.unlock() }

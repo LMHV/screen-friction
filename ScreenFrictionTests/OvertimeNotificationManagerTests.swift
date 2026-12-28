@@ -89,4 +89,27 @@ final class OvertimeNotificationManagerTests: XCTestCase {
         await manager.scheduleOvertimeAlert(appName: "Instagram", passKey: "instagram", afterSeconds: -10)
         XCTAssertTrue(mock.scheduled.isEmpty)
     }
+
+    func testSettingsUnlockReadyAlertSchedulesCancelsAndNoOpsWhenUnauthorized() async {
+        let mock = MockNotificationCenter()
+        let manager = OvertimeNotificationManager(center: mock)
+
+        await manager.scheduleSettingsUnlockReadyAlert(afterSeconds: 3600)
+        XCTAssertEqual(mock.scheduled.count, 1)
+        XCTAssertEqual(mock.scheduled[0].identifier, "screenfriction.settingslock.ready")
+        XCTAssertEqual(mock.scheduled[0].afterSeconds, 3600)
+
+        manager.cancelSettingsUnlockReadyAlert()
+        XCTAssertTrue(mock.scheduled.isEmpty)
+        XCTAssertTrue(mock.removedIdentifiers.contains("screenfriction.settingslock.ready"))
+
+        mock.authState = .denied
+        await manager.scheduleSettingsUnlockReadyAlert(afterSeconds: 3600)
+        XCTAssertTrue(mock.scheduled.isEmpty)
+
+        mock.authState = .authorized
+        await manager.scheduleSettingsUnlockReadyAlert(afterSeconds: 0)
+        await manager.scheduleSettingsUnlockReadyAlert(afterSeconds: -5)
+        XCTAssertTrue(mock.scheduled.isEmpty)
+    }
 }

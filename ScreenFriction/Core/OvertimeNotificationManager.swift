@@ -76,6 +76,8 @@ public protocol OvertimeAlertScheduling: Sendable {
     func requestAuthorization() async -> Bool
     func scheduleOvertimeAlert(appName: String, passKey: String, afterSeconds: TimeInterval) async
     func cancelOvertimeAlert(passKey: String)
+    func scheduleSettingsUnlockReadyAlert(afterSeconds: TimeInterval) async
+    func cancelSettingsUnlockReadyAlert()
 }
 
 public final class OvertimeNotificationManager: OvertimeAlertScheduling {
@@ -86,6 +88,8 @@ public final class OvertimeNotificationManager: OvertimeAlertScheduling {
     public nonisolated init(center: any NotificationCenterProxy = SystemNotificationCenterProxy()) {
         self.center = center
     }
+
+    public static let settingsUnlockReadyIdentifier = "screenfriction.settingslock.ready"
 
     public static func identifier(for passKey: String) -> String {
         "screenfriction.overtime.\(passKey.lowercased())"
@@ -121,5 +125,21 @@ public final class OvertimeNotificationManager: OvertimeAlertScheduling {
 
     public func cancelOvertimeAlert(passKey: String) {
         center.removePendingNotifications(identifiers: [Self.identifier(for: passKey)])
+    }
+
+    public func scheduleSettingsUnlockReadyAlert(afterSeconds: TimeInterval) async {
+        guard afterSeconds > 0 else { return }
+        guard await center.authorizationStatus() == .authorized else { return }
+
+        await center.addNotification(
+            identifier: Self.settingsUnlockReadyIdentifier,
+            title: "Edición lista",
+            body: "Terminó el tiempo de espera. Abrí ScreenFriction para desbloquear la configuración.",
+            afterSeconds: afterSeconds
+        )
+    }
+
+    public func cancelSettingsUnlockReadyAlert() {
+        center.removePendingNotifications(identifiers: [Self.settingsUnlockReadyIdentifier])
     }
 }
