@@ -274,6 +274,7 @@ public final class FrictionRouter {
     /// Clears a pending session without logging any event (used when `continueInForeground` throws).
     public func clearSession(id: UUID) {
         guard activeSession?.id == id else { return }
+        haptics.stopBreathingSession()
         activeSession = nil
         isActionLocked = false
         readyHapticSessionID = nil
@@ -281,6 +282,21 @@ public final class FrictionRouter {
     }
 
     // MARK: - User Actions & Lifecycle
+
+    public func handleBreathingSessionAppear(sessionID: UUID) {
+        guard let session = activeSession,
+              session.id == sessionID,
+              !session.isHardBlocked,
+              configStore.load().guidedBreathingEnabled
+        else {
+            return
+        }
+        haptics.startBreathingSession(durationSeconds: session.holdSeconds)
+    }
+
+    public func handleBreathingSessionDisappear() {
+        haptics.stopBreathingSession()
+    }
 
     public func handleBreathingPhaseChanged(
         sessionID: UUID,
@@ -383,6 +399,7 @@ public final class FrictionRouter {
     }
 
     public func handleSceneBackground() {
+        haptics.stopBreathingSession()
         if let session = activeSession, !session.isPreview, !isActionLocked {
             recordDismissOutcome(for: session)
         }
@@ -564,6 +581,14 @@ public final class FrictionRouter {
 
     public func saveGuidedBreathingEnabled(_ enabled: Bool) {
         configStore.updateGuidedBreathingEnabled(enabled)
+        if !enabled {
+            haptics.stopBreathingSession()
+        }
+        configRevision += 1
+    }
+
+    public func saveBreathingStyle(_ style: BreathingAnimationStyle) {
+        configStore.updateBreathingStyle(style)
         configRevision += 1
     }
 

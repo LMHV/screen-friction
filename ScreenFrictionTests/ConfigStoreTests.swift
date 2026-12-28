@@ -328,10 +328,11 @@ final class ConfigStoreTests: XCTestCase {
         XCTAssertEqual(store.load().appearance, .light)
         XCTAssertEqual(store.load().apps.count, 1)
 
-        // v2.4 backwards-compatible defaults when absent in legacy JSON
+        // v2.4 / v2.5 backwards-compatible defaults when absent in legacy JSON
         XCTAssertEqual(loaded.apps[0].cooldownMinutes, 0)
         XCTAssertEqual(loaded.defaults.cooldownMinutes, 0)
         XCTAssertTrue(loaded.guidedBreathingEnabled)
+        XCTAssertEqual(loaded.breathingStyle, .hoberman)
         XCTAssertTrue(loaded.repeatOvertimeAlerts)
 
         // Cooldown persistence & normalization + preference updates
@@ -341,9 +342,11 @@ final class ConfigStoreTests: XCTestCase {
         XCTAssertEqual(ConfigStore(directoryURL: dir).load().apps[0].cooldownMinutes, 240)
 
         store.updateGuidedBreathingEnabled(false)
+        store.updateBreathingStyle(.fibonacci)
         store.updateRepeatOvertimeAlerts(false)
         let reloadedPrefs = ConfigStore(directoryURL: dir).load()
         XCTAssertFalse(reloadedPrefs.guidedBreathingEnabled)
+        XCTAssertEqual(reloadedPrefs.breathingStyle, .fibonacci)
         XCTAssertFalse(reloadedPrefs.repeatOvertimeAlerts)
     }
 }

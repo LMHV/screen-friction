@@ -10,6 +10,7 @@ public struct SettingsView: View {
     @State private var notificationDiagnostics = NotificationDiagnostics(authState: .notDetermined)
     @State private var testNotificationFeedback: String?
     @State private var testFeedbackToken = UUID()
+    @State private var previewEpoch = Date()
     @State private var activeResetAlert: ResetAlert?
 
     private enum ResetAlert: Equatable {
@@ -443,13 +444,17 @@ public struct SettingsView: View {
                             Text("Respiración guiada y hápticos")
                                 .font(.system(size: 14.5, weight: .semibold))
                                 .foregroundStyle(ThresholdTheme.inkPrimary)
-                            Text("Anillo animado (4–2–4 s) y vibración suave en cada fase de la pausa.")
+                            Text("Esfera 3D fluida (4–2–4 s) y onda táctil continua durante cada pausa.")
                                 .font(.system(size: 12))
                                 .foregroundStyle(ThresholdTheme.inkSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     .tint(ThresholdTheme.accentSage)
+
+                    if config.guidedBreathingEnabled {
+                        breathingStylePicker(selectedStyle: config.breathingStyle)
+                    }
 
                     Divider()
                         .overlay(ThresholdTheme.borderHairline)
@@ -659,6 +664,87 @@ public struct SettingsView: View {
                 )
             }
         }
+    }
+
+    private func breathingStylePicker(selectedStyle: BreathingAnimationStyle) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                KineticBreathingCanvasView(
+                    style: selectedStyle,
+                    startedAt: previewEpoch,
+                    holdSeconds: nil,
+                    isEmergency: false,
+                    isCompactPreview: true
+                )
+                .frame(width: 72, height: 72)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(ThresholdTheme.bgCanvas)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(ThresholdTheme.borderHairline, lineWidth: 1)
+                )
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Animación · \(selectedStyle.label)")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(ThresholdTheme.inkPrimary)
+
+                    Text(selectedStyle.subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(ThresholdTheme.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 0)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(BreathingAnimationStyle.allCases) { option in
+                        let isSelected = option == selectedStyle
+                        Button {
+                            router.saveBreathingStyle(option)
+                            previewEpoch = Date()
+                        } label: {
+                            Text(option.label)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .foregroundStyle(
+                                    isSelected
+                                        ? ThresholdTheme.accentSageInk
+                                        : ThresholdTheme.inkPrimary
+                                )
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(
+                                    Capsule()
+                                        .fill(
+                                            isSelected
+                                                ? ThresholdTheme.accentSage
+                                                : ThresholdTheme.bgCardElevated
+                                        )
+                                )
+                                .overlay(
+                                    Capsule()
+                                        .stroke(
+                                            isSelected
+                                                ? ThresholdTheme.accentSage
+                                                : ThresholdTheme.borderHairline,
+                                            lineWidth: 1
+                                        )
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .padding(.top, 2)
     }
 
     @ViewBuilder

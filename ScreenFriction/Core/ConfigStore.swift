@@ -227,6 +227,14 @@ public final class ConfigStore: @unchecked Sendable {
         }
     }
 
+    public func updateBreathingStyle(_ style: BreathingAnimationStyle) {
+        withLock {
+            var config = loadLocked()
+            config.breathingStyle = style
+            saveLocked(config)
+        }
+    }
+
     public func updateRepeatOvertimeAlerts(_ enabled: Bool) {
         withLock {
             var config = loadLocked()

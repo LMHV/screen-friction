@@ -26,11 +26,15 @@ private final class MockHaptics: HapticsFeedback {
     private(set) var cancelCount = 0
     private(set) var enterCount = 0
     private(set) var breathingCues: [BreathingPhase] = []
+    private(set) var startedBreathingDurations: [Int] = []
+    private(set) var stoppedBreathingCount = 0
 
     func playReadyTick() { readyCount += 1 }
     func playCancelImpact() { cancelCount += 1 }
     func playEnterSuccess() { enterCount += 1 }
     func playBreathingCue(for phase: BreathingPhase) { breathingCues.append(phase) }
+    func startBreathingSession(durationSeconds: Int) { startedBreathingDurations.append(durationSeconds) }
+    func stopBreathingSession() { stoppedBreathingCount += 1 }
 }
 
 private final class MockOvertimeAlerts: OvertimeAlertScheduling, @unchecked Sendable {
@@ -773,11 +777,24 @@ final class FrictionRouterTests: XCTestCase {
         XCTAssertFalse(h.router.resetStoredActivityData())
         XCTAssertEqual(h.router.activeCooldowns().first?.passKey, "binance")
 
-        // Preferences (breathing & repeat alerts) remain editable under Modo Estricto
+        // Preferences (breathing, style & repeat alerts) remain editable under Modo Estricto
         h.router.saveGuidedBreathingEnabled(false)
+        h.router.saveBreathingStyle(.torus)
         h.router.saveRepeatOvertimeAlerts(false)
         XCTAssertFalse(h.configStore.load().guidedBreathingEnabled)
+        XCTAssertEqual(h.configStore.load().breathingStyle, .torus)
         XCTAssertFalse(h.configStore.load().repeatOvertimeAlerts)
+
+        // CoreHaptics breathing session lifecycle: starts on appear when enabled, stops on disappear/disable
+        h.router.saveGuidedBreathingEnabled(true)
+        let previewSession = h.router.startPreviewPause(for: "Binance")
+        let startsBefore = h.haptics.startedBreathingDurations.count
+        let stopsBefore = h.haptics.stoppedBreathingCount
+        h.router.handleBreathingSessionAppear(sessionID: previewSession.id)
+        XCTAssertEqual(h.haptics.startedBreathingDurations.count, startsBefore + 1)
+        h.router.handleBreathingSessionDisappear()
+        XCTAssertEqual(h.haptics.stoppedBreathingCount, stopsBefore + 1)
+        h.router.handleCancel()
 
         // Unlock, set cooldownMinutes = 0 while a pass is active -> revoking must NOT resurrect cooldown
         await h.router.requestSettingsUnlock()

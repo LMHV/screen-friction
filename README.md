@@ -5,7 +5,7 @@ App nativa personal para iOS (**Swift 6 + SwiftUI + iOS 26 `AppIntents` + `Swift
 ## Funcionalidades principales
 
 - **Reglas por app, enfriamiento y grupos compartidos:** configurá desde la pestaña **Reglas** apps del catálogo (incluyendo **Binance** y **Lemon Cash** con fallback automático de Universal Links directos) o personalizadas mediante sliders de pausa base (`1 s – 2 min`), incremento progresivo (`0 s – 5 min`), tope máximo (`hasta 10 min`), duración de pase (`1 – 60 min`), **enfriamiento entre ingresos** (`0 – 4 h`, bloqueo total automático al terminar el pase o cerrar la app), cupo diario (`1 – 100`) y grupos compartidos.
-- **Respiración guiada + hápticos en la pausa:** halo orgánico sincronizado al ciclo `4–2–4 s` (`Inhalá · Sostené · Exhalá`) con hápticos suaves en cada cambio de fase (respetando *Reducir movimiento* y configurable desde **Ajustes**), conservando el contador serif, la barra de progreso y la tarjeta de pausa.
+- **Respiración guiada 3D (60–120 fps) + `CoreHaptics` continuo:** 4 animaciones geométricas abstractas seleccionables en **Ajustes** (o rotación **Aleatoria**) con vista previa en vivo — **Hoberman**, **Fluida**, **Fibonacci** y **Toroide 3D** — estrictamente acotadas a su marco arriba del contador, acompañadas por una onda táctil continua `CoreHaptics` (`4–2–4 s`) en una pantalla de pausa minimalista.
 - **4 pestañas dedicadas (`Hoy`, `Reglas`, `Métricas`, `Ajustes`):** **Hoy** muestra pases activos (**Revocar todos**), apps en enfriamiento con cuenta regresiva y tu racha actual; **Reglas** queda enfocada en apps, grupos y horarios; **Métricas** suma rachas y calendario mensual interactivo; y **Ajustes** centraliza Modo Estricto, Defaults globales, Apariencia, Respiración guiada, Diagnóstico de notificaciones, Probar pausa y Restablecer datos.
 - **Tema Light / Dark / Sistema:** paleta Threshold adaptativa (papel editorial cálido en modo claro y olivo oscuro en modo oscuro) configurable desde **Ajustes** en toda la app incluida la pantalla de pausa.
 - **Horarios protegidos (Schedules):** selector visual con **slider de 2 extremos (`00:00 – 24:00`)** con soporte de horarios nocturnos (`22:00 → 07:00`), modo 24 h, y guía `(i)` para **Bloqueo total** vs **Pausa estricta** (hasta `10 min`).
@@ -16,10 +16,10 @@ App nativa personal para iOS (**Swift 6 + SwiftUI + iOS 26 `AppIntents` + `Swift
 
 ## Estructura del proyecto
 
-- `project.yml` — definición XcodeGen (`iOS 26.0`, Swift `6.0`, iPhone-only portrait, `v2.4.0`).
-- `ScreenFriction/Core/` — `DomainModels`, `AppNameSanitizer`, `AppLaunchCatalog`, `ConfigStore`, `UsageLogStore`, `PassStore`, `PolicyEngine`, `SettingsLockEngine`, `MetricsCalculator`, `CountdownModel`, `BreathingModel`, `OvertimeNotificationManager`, `Haptics`, `AppExitCoordinator`, `FrictionRouter`.
+- `project.yml` — definición XcodeGen (`iOS 26.0`, Swift `6.0`, iPhone-only portrait, `v2.5.0`).
+- `ScreenFriction/Core/` — `DomainModels`, `AppNameSanitizer`, `AppLaunchCatalog`, `ConfigStore`, `UsageLogStore`, `PassStore`, `PolicyEngine`, `SettingsLockEngine`, `MetricsCalculator`, `CountdownModel`, `BreathingModel`, `KineticBreathingGeometry`, `OvertimeNotificationManager`, `Haptics`, `AppExitCoordinator`, `FrictionRouter`.
 - `ScreenFriction/Intents/` — `CheckFrictionIntent`, `HasActivePassIntent`, `OpenFrictionScreenIntent`, `EndAppSessionIntent`, `ScreenFrictionShortcuts`.
-- `ScreenFriction/UI/` — `Theme`, `ThresholdControls`, `ThresholdEmblem`, `TicketCard`, `PauseView`, `MainTabView`, `TodayView`, `RulesView`, `MetricsView`, `MonthlyCalendarCard`, `SettingsView`, `AppRuleEditorView`, `GroupEditorView`, `ScheduleEditorView`, `SettingsLockEditorView`, `GlobalDefaultsEditorView`.
+- `ScreenFriction/UI/` — `Theme`, `ThresholdControls`, `ThresholdEmblem`, `KineticBreathingCanvasView`, `TicketCard`, `PauseView`, `MainTabView`, `TodayView`, `RulesView`, `MetricsView`, `MonthlyCalendarCard`, `SettingsView`, `AppRuleEditorView`, `GroupEditorView`, `ScheduleEditorView`, `SettingsLockEditorView`, `GlobalDefaultsEditorView`.
 - `ScreenFrictionTests/` — suite `XCTest` ejecutada en simulador iOS 26 en CI.
 - `.github/workflows/build-ipa.yml` — genera el proyecto con `xcodegen`, corre `xcodebuild test`, compila el `.app` Release sin firma, verifica `Info.plist` + `Metadata.appintents/` y publica `ScreenFriction.ipa`.
 

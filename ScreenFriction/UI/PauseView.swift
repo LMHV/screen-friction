@@ -11,7 +11,9 @@ public struct PauseView: View {
 
     public var body: some View {
         let _ = router.configRevision
-        let guidedBreathingEnabled = router.currentConfig().guidedBreathingEnabled
+        let config = router.currentConfig()
+        let guidedBreathingEnabled = config.guidedBreathingEnabled
+        let resolvedStyle = config.breathingStyle.resolved(for: session.id)
 
         switch session.mode {
         case let .hardBlocked(context):
@@ -44,6 +46,7 @@ public struct PauseView: View {
                     snapshot: snapshot,
                     now: timeline.date,
                     guidedBreathingEnabled: guidedBreathingEnabled,
+                    breathingStyle: resolvedStyle,
                     router: router
                 )
             }
@@ -244,6 +247,7 @@ private struct PauseCountdownContentView: View {
     let snapshot: CountdownSnapshot
     let now: Date
     let guidedBreathingEnabled: Bool
+    let breathingStyle: BreathingAnimationStyle
     let router: FrictionRouter
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -259,24 +263,47 @@ private struct PauseCountdownContentView: View {
             ThresholdBackdrop()
 
             GeometryReader { proxy in
-                let auraSize: CGFloat = proxy.size.height < 730 ? 90 : 102
+                let sphereHeight: CGFloat = proxy.size.height < 730 ? 176 : 216
 
                 ScrollView(showsIndicators: false) {
-                    VStack(spacing: 16) {
-                        header(breathing: breathing, auraSize: auraSize)
+                    VStack(spacing: 14) {
+                        minimalTopBar(breathing: breathing)
+
+                        if guidedBreathingEnabled {
+                            KineticBreathingCanvasView(
+                                style: breathingStyle,
+                                startedAt: session.startedAt,
+                                holdSeconds: session.holdSeconds,
+                                isEmergency: session.isEmergency,
+                                isCompactPreview: false
+                            )
+                            .frame(maxWidth: .infinity)
+                            .frame(height: sphereHeight)
+                        } else {
+                            ThresholdEmblem(isBreathing: false, size: 72)
+                                .padding(.vertical, 16)
+                        }
+
                         Spacer(minLength: 0)
                         cardStack
                         Spacer(minLength: 0)
-                        footer
                     }
                     .frame(maxWidth: 440)
                     .frame(minHeight: proxy.size.height)
                     .padding(.horizontal, 20)
-                    .padding(.vertical, 18)
+                    .padding(.vertical, 16)
                     .frame(maxWidth: .infinity)
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
+        }
+        .onAppear {
+            if !snapshot.isReady {
+                router.handleBreathingSessionAppear(sessionID: session.id)
+            }
+        }
+        .onDisappear {
+            router.handleBreathingSessionDisappear()
         }
         .onChange(of: snapshot.isReady, initial: true) { _, isReady in
             if isReady {
@@ -295,57 +322,17 @@ private struct PauseCountdownContentView: View {
         }
     }
 
-    private func header(
-        breathing: BreathingSnapshot,
-        auraSize: CGFloat
-    ) -> some View {
+    private func minimalTopBar(breathing: BreathingSnapshot) -> some View {
         let isBreathActive = !snapshot.isReady && !breathing.isComplete
         let cueTint = isBreathActive ? breathPhaseTint(for: breathing.phase) : ThresholdTheme.accentOchre
         let cueLabel = isBreathActive ? breathing.phase.label : "Listo"
         let cueAccessibility = isBreathActive ? breathing.phase.accessibilityCue : "Pausa completada"
 
-        return VStack(spacing: 10) {
-            ThresholdBreathingAura(
-                expansion: breathing.expansion,
-                phase: breathing.phase,
-                isReady: snapshot.isReady,
-                isEmergency: session.isEmergency,
-                isActive: guidedBreathingEnabled,
-                size: auraSize
-            )
-
-            // Constant-height phase cue slot prevents vertical jump when countdown reaches 0.
-            if guidedBreathingEnabled {
-                HStack(spacing: 7) {
-                    Circle()
-                        .fill(cueTint)
-                        .frame(width: 6, height: 6)
-                        .accessibilityHidden(true)
-
-                    Text(cueLabel)
-                        .font(.system(size: 14, weight: .medium, design: .serif))
-                        .foregroundStyle(ThresholdTheme.inkPrimary)
-                        .contentTransition(.opacity)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 5)
-                .background(
-                    Capsule()
-                        .fill(ThresholdTheme.bgCard.opacity(0.85))
-                )
-                .overlay(
-                    Capsule()
-                        .stroke(cueTint.opacity(0.32), lineWidth: 1)
-                )
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: cueLabel)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(cueAccessibility)
-            }
-
+        return HStack(spacing: 10) {
             HStack(spacing: 8) {
                 Text("\(session.appName.uppercased()) · \(headerModeLabel)")
                     .font(ThresholdTheme.microLabelFont())
-                    .tracking(2.0)
+                    .tracking(1.8)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                     .foregroundStyle(ThresholdTheme.inkSecondary)
@@ -354,8 +341,39 @@ private struct PauseCountdownContentView: View {
                     ThresholdPill("PRUEBA", tint: ThresholdTheme.accentSage)
                 }
             }
+
+            Spacer(minLength: 8)
+
+            if guidedBreathingEnabled {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(cueTint)
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+
+                    Text(cueLabel)
+                        .font(.system(size: 13.5, weight: .medium, design: .serif))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundStyle(ThresholdTheme.inkPrimary)
+                        .contentTransition(.opacity)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(
+                    Capsule()
+                        .fill(ThresholdTheme.bgCard.opacity(0.88))
+                )
+                .overlay(
+                    Capsule()
+                        .stroke(cueTint.opacity(0.35), lineWidth: 1)
+                )
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: cueLabel)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(cueAccessibility)
+            }
         }
-        .padding(.top, 2)
+        .padding(.top, 4)
     }
 
     private func breathPhaseTint(for phase: BreathingPhase) -> Color {
@@ -373,32 +391,9 @@ private struct PauseCountdownContentView: View {
     }
 
     private var cardStack: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 14) {
             TicketCard {
                 VStack(spacing: 0) {
-                    HStack(spacing: 12) {
-                        HStack(spacing: 7) {
-                            Circle()
-                                .fill(statusColor)
-                                .frame(width: 7, height: 7)
-                            Text(statusLabel)
-                                .font(ThresholdTheme.microLabelFont())
-                                .tracking(1.4)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                                .foregroundStyle(statusColor)
-                        }
-
-                        Spacer(minLength: 8)
-
-                        Text(session.appName)
-                            .font(.system(size: 13, weight: .medium))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .foregroundStyle(ThresholdTheme.inkSecondary)
-                    }
-                    .padding(.bottom, contextPills.isEmpty ? 20 : 14)
-
                     if !contextPills.isEmpty {
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 8) {
@@ -414,19 +409,19 @@ private struct PauseCountdownContentView: View {
                                 }
                             }
                         }
-                        .padding(.bottom, 16)
+                        .padding(.bottom, 14)
                     }
 
                     Text(ThresholdFormatting.countdownDisplay(seconds: snapshot.remainingSeconds))
-                        .font(ThresholdTheme.countdownFont())
+                        .font(.system(size: 66, weight: .regular, design: .serif))
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.72)
                         .foregroundStyle(ThresholdTheme.inkPrimary)
-                        .padding(.bottom, 16)
+                        .padding(.bottom, 14)
 
                     progressBar
-                        .padding(.bottom, 20)
+                        .padding(.bottom, 18)
 
                     Text(promptText)
                         .font(ThresholdTheme.promptFont())
@@ -471,14 +466,6 @@ private struct PauseCountdownContentView: View {
         .accessibilityHidden(true)
     }
 
-    private var footer: some View {
-        Text("Una pausa breve antes de decidir.")
-            .font(.system(size: 12.5))
-            .foregroundStyle(ThresholdTheme.inkMuted)
-            .multilineTextAlignment(.center)
-            .padding(.bottom, 4)
-    }
-
     private var contextPills: [(String, Color)] {
         var result: [(String, Color)] = []
         if case let .emergency(capLabel) = session.mode {
@@ -508,19 +495,10 @@ private struct PauseCountdownContentView: View {
     }
 
     private var statusColor: Color {
-        snapshot.isReady ? ThresholdTheme.accentOchre : ThresholdTheme.accentTerracotta
-    }
-
-    private var statusLabel: String {
-        let holdLabel = ThresholdFormatting.durationSeconds(session.holdSeconds)
-        if session.isEmergency {
-            return snapshot.isReady
-                ? "EMERGENCIA · \(session.passMinutes) min"
-                : "EMERGENCIA · \(holdLabel)"
+        if snapshot.isReady {
+            return ThresholdTheme.accentOchre
         }
-        return snapshot.isReady
-            ? "PASS · \(session.passMinutes) min"
-            : "HOLD · \(holdLabel)"
+        return session.isEmergency ? ThresholdTheme.accentTerracotta : ThresholdTheme.accentSage
     }
 
     private var promptText: String {
@@ -541,10 +519,6 @@ private struct PauseCountdownContentView: View {
             }
             return "Entrar a \(session.appName) (\(session.passMinutes) min) →"
         }
-        if snapshot.remainingSeconds >= 60 {
-            let formatted = ThresholdFormatting.countdownDisplay(seconds: snapshot.remainingSeconds)
-            return "Esperá \(formatted) para entrar"
-        }
-        return "Esperá \(snapshot.remainingSeconds) s para entrar"
+        return "Esperar para entrar"
     }
 }

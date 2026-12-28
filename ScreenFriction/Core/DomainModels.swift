@@ -495,6 +495,7 @@ public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
     public var settingsLock: SettingsLockConfig
     public var appearance: AppAppearance
     public var guidedBreathingEnabled: Bool
+    public var breathingStyle: BreathingAnimationStyle
     public var repeatOvertimeAlerts: Bool
 
     private enum CodingKeys: String, CodingKey {
@@ -506,6 +507,7 @@ public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
         case settingsLock
         case appearance
         case guidedBreathingEnabled
+        case breathingStyle
         case repeatOvertimeAlerts
     }
 
@@ -518,6 +520,7 @@ public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
         settingsLock: SettingsLockConfig = SettingsLockConfig(),
         appearance: AppAppearance = .system,
         guidedBreathingEnabled: Bool = true,
+        breathingStyle: BreathingAnimationStyle = .hoberman,
         repeatOvertimeAlerts: Bool = true
     ) {
         self.schemaVersion = schemaVersion
@@ -528,6 +531,7 @@ public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
         self.settingsLock = settingsLock
         self.appearance = appearance
         self.guidedBreathingEnabled = guidedBreathingEnabled
+        self.breathingStyle = breathingStyle
         self.repeatOvertimeAlerts = repeatOvertimeAlerts
     }
 
@@ -542,6 +546,8 @@ public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
         let rawAppearance = try container.decodeIfPresent(String.self, forKey: .appearance)
         self.appearance = rawAppearance.flatMap(AppAppearance.init(rawValue:)) ?? .system
         self.guidedBreathingEnabled = try container.decodeIfPresent(Bool.self, forKey: .guidedBreathingEnabled) ?? true
+        let rawStyle = try container.decodeIfPresent(String.self, forKey: .breathingStyle)
+        self.breathingStyle = rawStyle.flatMap(BreathingAnimationStyle.init(rawValue:)) ?? .hoberman
         self.repeatOvertimeAlerts = try container.decodeIfPresent(Bool.self, forKey: .repeatOvertimeAlerts) ?? true
     }
 
@@ -571,6 +577,7 @@ public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
             settingsLock: SettingsLockConfig(),
             appearance: .system,
             guidedBreathingEnabled: true,
+            breathingStyle: .hoberman,
             repeatOvertimeAlerts: true
         )
     }
