@@ -15,7 +15,7 @@ public struct CountdownSnapshot: Equatable, Sendable {
 public enum CountdownModel: Sendable {
     public static let defaultHoldSeconds = 10
     public static let minHoldSeconds = 1
-    public static let maxHoldSeconds = 180
+    public static let maxHoldSeconds = 600
 
     public static func clampSeconds(_ value: Int) -> Int {
         min(maxHoldSeconds, max(minHoldSeconds, value))

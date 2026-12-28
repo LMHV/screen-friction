@@ -249,6 +249,83 @@ final class ConfigStoreTests: XCTestCase {
         XCTAssertEqual(loaded.apps[0].displayName, "Lemon Cash")
         XCTAssertEqual(loaded.apps[0].dailyEntryLimit, 10)
         XCTAssertFalse(loaded.settingsLock.isEnabled)
+        XCTAssertEqual(loaded.appearance, .system)
         XCTAssertEqual(AppLaunchCatalog.preset(for: "Lemon Cash")?.launchURLString, "https://lemon.me/app/")
+    }
+
+    func testV22LimitsAndLenientAppearanceDecodeAndUpdateAppearance() throws {
+        let dir = Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // Unknown appearance string must NOT wipe config.json back to initialSeed!
+        let futureJSON = """
+        {
+          "appearance": "sepia-future",
+          "apps": [
+            {
+              "baseHoldSeconds": 30,
+              "capBehavior": { "emergencyHold": { "seconds": 999 } },
+              "dailyEntryLimit": 150,
+              "displayName": "Lemon Cash",
+              "id": "22222222-2222-2222-2222-222222222222",
+              "isEnabled": true,
+              "maxHoldSeconds": 999,
+              "overtimeAlertEnabled": true,
+              "overtimeAlertMinutes": 120,
+              "passKey": "lemon-cash",
+              "passMinutes": 120,
+              "progressiveStepSeconds": 500
+            }
+          ],
+          "defaults": {
+            "autoRegisterUnknownApps": true,
+            "baseHoldSeconds": 10,
+            "capBehavior": { "hardBlock": {} },
+            "dailyEntryLimit": 120,
+            "maxHoldSeconds": 700,
+            "overtimeAlertEnabled": true,
+            "overtimeAlertMinutes": 120,
+            "passMinutes": 120,
+            "progressiveStepSeconds": 400
+          },
+          "groups": [],
+          "schedules": [],
+          "schemaVersion": 1
+        }
+        """
+        try Data(futureJSON.utf8).write(to: dir.appendingPathComponent("config.json"))
+
+        let store = ConfigStore(directoryURL: dir)
+        let loaded = store.load()
+
+        XCTAssertEqual(loaded.appearance, .system)
+        XCTAssertEqual(loaded.apps.count, 1)
+        XCTAssertEqual(loaded.apps[0].displayName, "Lemon Cash")
+
+        let normApp = loaded.apps[0].normalized()
+        XCTAssertEqual(normApp.progressiveStepSeconds, 300)
+        XCTAssertEqual(normApp.maxHoldSeconds, 600)
+        XCTAssertEqual(normApp.passMinutes, 60)
+        XCTAssertEqual(normApp.overtimeAlertMinutes, 60)
+        XCTAssertEqual(normApp.dailyEntryLimit, 100)
+        XCTAssertEqual(normApp.capBehavior, .emergencyHold(seconds: 600))
+
+        let normDefaults = loaded.defaults.normalized()
+        XCTAssertEqual(normDefaults.progressiveStepSeconds, 300)
+        XCTAssertEqual(normDefaults.maxHoldSeconds, 600)
+        XCTAssertEqual(normDefaults.passMinutes, 60)
+        XCTAssertEqual(normDefaults.overtimeAlertMinutes, 60)
+        XCTAssertEqual(normDefaults.dailyEntryLimit, 100)
+
+        let normGroup = AppGroup(name: "Redes", dailyEntryLimit: 150, capBehavior: .emergencyHold(seconds: 999)).normalized()
+        XCTAssertEqual(normGroup.dailyEntryLimit, 100)
+        XCTAssertEqual(normGroup.capBehavior, .emergencyHold(seconds: 600))
+
+        let normSchedule = ProtectedSchedule(name: "Foco", enforcement: .strictHold(seconds: 999)).normalized()
+        XCTAssertEqual(normSchedule.enforcement, .strictHold(seconds: 600))
+
+        store.updateAppearance(.light)
+        XCTAssertEqual(store.load().appearance, .light)
+        XCTAssertEqual(store.load().apps.count, 1)
     }
 }

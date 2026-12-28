@@ -44,7 +44,7 @@ final class PassStoreTests: XCTestCase {
         XCTAssertFalse(store.hasActivePass(for: "Binance", at: afterExpiry))
     }
 
-    func testGrantPassClampsMinutesBetween1And120() {
+    func testGrantPassClampsMinutesBetween1And60() {
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
 
         store.grantPass(for: "ZeroApp", minutes: 0, at: t0)
@@ -56,8 +56,8 @@ final class PassStoreTests: XCTestCase {
         XCTAssertFalse(store.hasActivePass(for: "NegativeApp", at: t0.addingTimeInterval(60)))
 
         store.grantPass(for: "HugeApp", minutes: 999, at: t0)
-        XCTAssertTrue(store.hasActivePass(for: "HugeApp", at: t0.addingTimeInterval(120 * 60 - 1)))
-        XCTAssertFalse(store.hasActivePass(for: "HugeApp", at: t0.addingTimeInterval(120 * 60)))
+        XCTAssertTrue(store.hasActivePass(for: "HugeApp", at: t0.addingTimeInterval(60 * 60 - 1)))
+        XCTAssertFalse(store.hasActivePass(for: "HugeApp", at: t0.addingTimeInterval(60 * 60)))
     }
 
     func testRevokePassByNameAndKeyRemovesImmediately() {
@@ -94,5 +94,17 @@ final class PassStoreTests: XCTestCase {
         } else {
             XCTFail("Expected serialized dictionary in UserDefaults")
         }
+    }
+
+    func testRevokeAllPassesClearsEverythingAndReturnsKeys() {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        store.grantPass(for: "Binance", minutes: 5, at: t0)
+        store.grantPass(for: "Lemon Cash", minutes: 10, at: t0)
+
+        let revoked = Set(store.revokeAllPasses())
+        XCTAssertEqual(revoked, Set(["binance", "lemon-cash"]))
+        XCTAssertTrue(store.activePasses(at: t0.addingTimeInterval(10)).isEmpty)
+        XCTAssertNil(defaults.data(forKey: "test.passes"))
+        XCTAssertTrue(store.revokeAllPasses().isEmpty)
     }
 }

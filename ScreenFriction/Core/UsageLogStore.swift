@@ -160,6 +160,28 @@ public final class UsageLogStore: @unchecked Sendable {
         }
     }
 
+    @discardableResult
+    public func clearAllActiveSessions() -> [String] {
+        withLock {
+            var state = loadLocked()
+            guard !state.activeSessions.isEmpty else { return [] }
+            let keys = Array(state.activeSessions.keys)
+            state.activeSessions.removeAll()
+            saveLocked(state)
+            return keys
+        }
+    }
+
+    @discardableResult
+    public func resetAll() -> [String] {
+        withLock {
+            let state = loadLocked()
+            let activeKeys = Array(state.activeSessions.keys)
+            saveLocked(PersistedLog(events: [], activeSessions: [:]))
+            return activeKeys
+        }
+    }
+
     private func withLock<T>(_ body: () -> T) -> T {
         lock.lock()
         defer { lock.unlock() }

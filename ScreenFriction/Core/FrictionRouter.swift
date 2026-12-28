@@ -373,7 +373,7 @@ public final class FrictionRouter {
                 holdSeconds: CountdownModel.clampSeconds(explicitHold ?? rule?.baseHoldSeconds ?? defaults.baseHoldSeconds),
                 passMinutes: PassStore.clampMinutes(explicitPass ?? rule?.passMinutes ?? defaults.passMinutes),
                 overtimeAlertMinutes: (rule?.overtimeAlertEnabled ?? defaults.overtimeAlertEnabled)
-                    ? (rule?.overtimeAlertMinutes ?? defaults.overtimeAlertMinutes)
+                    ? PassStore.clampMinutes(rule?.overtimeAlertMinutes ?? defaults.overtimeAlertMinutes)
                     : nil,
                 launchURLString: rule?.launchURLString ?? AppLaunchCatalog.preset(for: sanitized)?.launchURLString,
                 mode: .normal,
@@ -398,12 +398,13 @@ public final class FrictionRouter {
         }
 
         let config = configStore.load()
-        let rule = config.apps.first(where: { $0.passKey == key })
+        let rule = config.apps.first(where: { $0.passKey == key })?.normalized()
         if let rule, !rule.isEnabled {
             return
         }
-        let alertEnabled = rule?.overtimeAlertEnabled ?? config.defaults.overtimeAlertEnabled
-        let alertMinutes = rule?.overtimeAlertMinutes ?? config.defaults.overtimeAlertMinutes
+        let defaults = config.defaults.normalized()
+        let alertEnabled = rule?.overtimeAlertEnabled ?? defaults.overtimeAlertEnabled
+        let alertMinutes = rule?.overtimeAlertMinutes ?? defaults.overtimeAlertMinutes
 
         guard alertEnabled, alertMinutes > 0 else { return }
         let remainingSeconds = TimeInterval(alertMinutes * 60 - session.accumulatedSeconds)
@@ -439,6 +440,33 @@ public final class FrictionRouter {
         overtimeAlerts.cancelOvertimeAlert(passKey: normalized)
         usageLogStore.clearActiveSession(passKey: normalized)
         passesRevision += 1
+    }
+
+    public func revokeAllPasses() {
+        let revokedPassKeys = passStore.revokeAllPasses()
+        let clearedSessionKeys = usageLogStore.clearAllActiveSessions()
+        for key in Set(revokedPassKeys).union(clearedSessionKeys) {
+            overtimeAlerts.cancelOvertimeAlert(passKey: key)
+        }
+        passesRevision += 1
+    }
+
+    public func saveAppearance(_ appearance: AppAppearance) {
+        configStore.updateAppearance(appearance)
+        configRevision += 1
+    }
+
+    @discardableResult
+    public func resetStoredActivityData() -> Bool {
+        guard canModifyExistingRules() else { return false }
+        let sessionKeys = usageLogStore.resetAll()
+        let passKeys = passStore.revokeAllPasses()
+        for key in Set(sessionKeys).union(passKeys) {
+            overtimeAlerts.cancelOvertimeAlert(passKey: key)
+        }
+        passesRevision += 1
+        metricsRevision += 1
+        return true
     }
 
     public func currentConfig() -> ScreenFrictionConfig {

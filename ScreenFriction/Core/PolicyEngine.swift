@@ -154,6 +154,9 @@ public enum PolicyEngine: Sendable {
             return .allowSilently
         }
 
+        let effectiveLaunchURL = resolvedRule.launchURLString
+            ?? AppLaunchCatalog.preset(for: resolvedRule.displayName)?.launchURLString
+
         let activeGroup = resolvedRule.groupID.flatMap { gid in
             config.groups.first(where: { $0.id == gid && $0.isEnabled })?.normalized()
         }
@@ -257,7 +260,7 @@ public enum PolicyEngine: Sendable {
                     groupEntriesUsedToday: activeGroup != nil ? safeGroupEntries : nil,
                     groupDailyLimit: activeGroup?.dailyEntryLimit,
                     overtimeAlertMinutes: resolvedRule.overtimeAlertEnabled ? resolvedRule.overtimeAlertMinutes : nil,
-                    launchURLString: resolvedRule.launchURLString,
+                    launchURLString: effectiveLaunchURL,
                     isEmergency: true,
                     activeScheduleName: strictScheduleName,
                     capContextLabel: capLabelParts.isEmpty ? nil : capLabelParts.joined(separator: " · ")
@@ -284,7 +287,7 @@ public enum PolicyEngine: Sendable {
                 groupEntriesUsedToday: activeGroup != nil ? safeGroupEntries : nil,
                 groupDailyLimit: activeGroup?.dailyEntryLimit,
                 overtimeAlertMinutes: resolvedRule.overtimeAlertEnabled ? resolvedRule.overtimeAlertMinutes : nil,
-                launchURLString: resolvedRule.launchURLString,
+                launchURLString: effectiveLaunchURL,
                 isEmergency: false,
                 activeScheduleName: strictScheduleName,
                 capContextLabel: nil

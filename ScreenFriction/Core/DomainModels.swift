@@ -5,7 +5,7 @@ public enum CapBehavior: Codable, Equatable, Sendable {
     case emergencyHold(seconds: Int)
 
     public static let minEmergencySeconds = 10
-    public static let maxEmergencySeconds = 180
+    public static let maxEmergencySeconds = 600
     public static let defaultEmergencySeconds = 60
 
     public static func clampedEmergencySeconds(_ value: Int) -> Int {
@@ -57,10 +57,10 @@ public struct GlobalRuleDefaults: Codable, Equatable, Sendable {
 
     public func normalized() -> GlobalRuleDefaults {
         let base = min(120, max(1, baseHoldSeconds))
-        let step = min(60, max(0, progressiveStepSeconds))
-        let maxHold = max(base, min(180, maxHoldSeconds))
+        let step = min(300, max(0, progressiveStepSeconds))
+        let maxHold = max(base, min(600, maxHoldSeconds))
         let pass = PassStore.clampMinutes(passMinutes)
-        let limit = dailyEntryLimit.map { min(99, max(1, $0)) }
+        let limit = dailyEntryLimit.map { min(100, max(1, $0)) }
         let overtime = PassStore.clampMinutes(overtimeAlertMinutes)
         return GlobalRuleDefaults(
             baseHoldSeconds: base,
@@ -152,10 +152,10 @@ public struct AppRule: Codable, Identifiable, Equatable, Sendable {
     public func normalized() -> AppRule {
         let sanitized = AppNameSanitizer.sanitize(displayName)
         let base = min(120, max(1, baseHoldSeconds))
-        let step = min(60, max(0, progressiveStepSeconds))
-        let maxHold = max(base, min(180, maxHoldSeconds))
+        let step = min(300, max(0, progressiveStepSeconds))
+        let maxHold = max(base, min(600, maxHoldSeconds))
         let pass = PassStore.clampMinutes(passMinutes)
-        let limit = dailyEntryLimit.map { min(99, max(1, $0)) }
+        let limit = dailyEntryLimit.map { min(100, max(1, $0)) }
         let overtime = PassStore.clampMinutes(overtimeAlertMinutes)
         let trimmedURL = launchURLString?.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanURL = (trimmedURL?.isEmpty == false) ? trimmedURL : nil
@@ -210,7 +210,7 @@ public struct AppGroup: Codable, Identifiable, Equatable, Sendable {
             id: id,
             name: safeName,
             isEnabled: isEnabled,
-            dailyEntryLimit: min(99, max(1, dailyEntryLimit)),
+            dailyEntryLimit: min(100, max(1, dailyEntryLimit)),
             capBehavior: capBehavior.normalized(),
             shareProgressiveFriction: shareProgressiveFriction
         )
@@ -227,7 +227,7 @@ public enum ScheduleEnforcement: Codable, Equatable, Sendable {
     case strictHold(seconds: Int)
 
     public static let minStrictHoldSeconds = 5
-    public static let maxStrictHoldSeconds = 180
+    public static let maxStrictHoldSeconds = 600
     public static let defaultStrictHoldSeconds = 30
 
     public func normalized() -> ScheduleEnforcement {
@@ -385,6 +385,22 @@ public struct SettingsLockConfig: Codable, Equatable, Sendable {
     }
 }
 
+public enum AppAppearance: String, Codable, CaseIterable, Identifiable, Equatable, Sendable {
+    case system
+    case light
+    case dark
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .system: return "Sistema"
+        case .light: return "Claro"
+        case .dark: return "Oscuro"
+        }
+    }
+}
+
 public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
     public var schemaVersion: Int
     public var defaults: GlobalRuleDefaults
@@ -392,6 +408,7 @@ public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
     public var groups: [AppGroup]
     public var schedules: [ProtectedSchedule]
     public var settingsLock: SettingsLockConfig
+    public var appearance: AppAppearance
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion
@@ -400,6 +417,7 @@ public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
         case groups
         case schedules
         case settingsLock
+        case appearance
     }
 
     public init(
@@ -408,7 +426,8 @@ public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
         apps: [AppRule] = [],
         groups: [AppGroup] = [],
         schedules: [ProtectedSchedule] = [],
-        settingsLock: SettingsLockConfig = SettingsLockConfig()
+        settingsLock: SettingsLockConfig = SettingsLockConfig(),
+        appearance: AppAppearance = .system
     ) {
         self.schemaVersion = schemaVersion
         self.defaults = defaults
@@ -416,6 +435,7 @@ public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
         self.groups = groups
         self.schedules = schedules
         self.settingsLock = settingsLock
+        self.appearance = appearance
     }
 
     public init(from decoder: any Decoder) throws {
@@ -426,6 +446,8 @@ public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
         self.groups = try container.decodeIfPresent([AppGroup].self, forKey: .groups) ?? []
         self.schedules = try container.decodeIfPresent([ProtectedSchedule].self, forKey: .schedules) ?? []
         self.settingsLock = try container.decodeIfPresent(SettingsLockConfig.self, forKey: .settingsLock) ?? SettingsLockConfig()
+        let rawAppearance = try container.decodeIfPresent(String.self, forKey: .appearance)
+        self.appearance = rawAppearance.flatMap(AppAppearance.init(rawValue:)) ?? .system
     }
 
     public static func initialSeed() -> ScreenFrictionConfig {
@@ -450,7 +472,8 @@ public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
             apps: [binance],
             groups: [],
             schedules: [],
-            settingsLock: SettingsLockConfig()
+            settingsLock: SettingsLockConfig(),
+            appearance: .system
         )
     }
 }

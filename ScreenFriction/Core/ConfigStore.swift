@@ -210,6 +210,14 @@ public final class ConfigStore: @unchecked Sendable {
         }
     }
 
+    public func updateAppearance(_ appearance: AppAppearance) {
+        withLock {
+            var config = loadLocked()
+            config.appearance = appearance
+            saveLocked(config)
+        }
+    }
+
     private func withLock<T>(_ body: () -> T) -> T {
         lock.lock()
         defer { lock.unlock() }

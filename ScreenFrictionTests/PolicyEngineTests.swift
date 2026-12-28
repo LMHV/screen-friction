@@ -289,4 +289,43 @@ final class PolicyEngineTests: XCTestCase {
             XCTFail("Expected emergency pause raised by strict schedule")
         }
     }
+
+    func testLegacyRuleWithoutLaunchURLFallsBackToCatalogAndSupports600sHolds() {
+        let cal = Self.utcCalendar()
+        let now = Self.utcDate(year: 2026, month: 12, day: 28, hour: 12, minute: 0)
+
+        var config = ScreenFrictionConfig.initialSeed()
+        let legacyLemon = AppRule(
+            displayName: "Lemon Cash",
+            baseHoldSeconds: 60,
+            progressiveStepSeconds: 300,
+            maxHoldSeconds: 600,
+            passMinutes: 120,
+            dailyEntryLimit: 100,
+            overtimeAlertEnabled: true,
+            overtimeAlertMinutes: 120,
+            launchURLString: nil
+        )
+        config.apps.append(legacyLemon)
+
+        let decision = PolicyEngine.evaluate(
+            appName: "Lemon Cash",
+            config: config,
+            hasActivePass: false,
+            entriesTodayForApp: 2,
+            entriesTodayForGroup: 0,
+            now: now,
+            calendar: cal
+        )
+
+        if case let .pause(plan) = decision {
+            XCTAssertEqual(plan.launchURLString, "https://lemon.me/app/")
+            XCTAssertEqual(plan.holdSeconds, 600)
+            XCTAssertEqual(plan.passMinutes, 60)
+            XCTAssertEqual(plan.overtimeAlertMinutes, 60)
+            XCTAssertEqual(plan.dailyEntryLimit, 100)
+        } else {
+            XCTFail("Expected pause plan for legacy Lemon Cash rule")
+        }
+    }
 }

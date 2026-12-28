@@ -18,7 +18,7 @@ public final class PassStore: @unchecked Sendable {
     public static let shared = PassStore()
     public static let defaultPassMinutes = 5
     public static let minPassMinutes = 1
-    public static let maxPassMinutes = 120
+    public static let maxPassMinutes = 60
 
     private struct StoredPass: Codable {
         let displayName: String
@@ -91,6 +91,17 @@ public final class PassStore: @unchecked Sendable {
             if map.removeValue(forKey: normalizedKey) != nil {
                 saveMapLocked(map)
             }
+        }
+    }
+
+    @discardableResult
+    public func revokeAllPasses() -> [String] {
+        withLock {
+            let map = loadMapLocked()
+            guard !map.isEmpty else { return [] }
+            let keys = Array(map.keys)
+            saveMapLocked([:])
+            return keys
         }
     }
 

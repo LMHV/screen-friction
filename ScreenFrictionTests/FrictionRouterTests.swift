@@ -522,4 +522,68 @@ final class FrictionRouterTests: XCTestCase {
         // Saving a reconfigured enabled cooldown lock clears unlockedUntil and locks immediately
         XCTAssertFalse(h.router.canModifyExistingRules())
     }
+
+    @MainActor
+    func testSaveAppearanceRevokeAllPassesAndResetStoredActivityRespectSettingsLock() async {
+        let h = Self.makeHarness()
+        defer { h.cleanup() }
+
+        // Add a second app and grant passes + record usage + orphaned active session
+        let lemon = AppRule(displayName: "Lemon Cash", dailyEntryLimit: 5)
+        XCTAssertTrue(h.router.saveApp(lemon))
+
+        let d1 = h.router.evaluateAndResolve(appName: "Binance")
+        _ = h.router.present(decision: d1, isPreview: false)
+        await h.router.handleEnter()
+
+        let d2 = h.router.evaluateAndResolve(appName: "Lemon Cash")
+        _ = h.router.present(decision: d2, isPreview: false)
+        await h.router.handleEnter()
+
+        // Create an orphaned active session (no active pass) to confirm revokeAllPasses cleans it up too
+        h.usageLogStore.startActiveSession(passKey: "orphan", eventID: UUID(), at: h.clock.now())
+
+        // Lock settings via cooldown mode
+        let lock = SettingsLockConfig(isEnabled: true, mode: .cooldown, cooldownDelayMinutes: 60, unlockWindowMinutes: 15)
+        XCTAssertTrue(h.router.saveSettingsLock(lock))
+        XCTAssertFalse(h.router.canModifyExistingRules())
+
+        // 1. saveAppearance is ALWAYS allowed while locked
+        h.router.saveAppearance(.light)
+        XCTAssertEqual(h.configStore.load().appearance, .light)
+
+        // 2. resetStoredActivityData is REJECTED while locked (prevents bypassing today's daily caps!)
+        XCTAssertFalse(h.router.resetStoredActivityData())
+        XCTAssertEqual(h.usageLogStore.allEvents().count, 2)
+        XCTAssertEqual(h.passStore.activePasses(at: h.clock.now()).count, 2)
+
+        // 3. revokeAllPasses is ALLOWED while locked, cancels overtime alerts for passes + orphaned active sessions
+        let passesRevBefore = h.router.passesRevision
+        h.router.revokeAllPasses()
+        XCTAssertEqual(h.router.passesRevision, passesRevBefore + 1)
+        XCTAssertTrue(h.passStore.activePasses(at: h.clock.now()).isEmpty)
+        XCTAssertNil(h.usageLogStore.activeSession(for: "binance"))
+        XCTAssertNil(h.usageLogStore.activeSession(for: "lemon-cash"))
+        XCTAssertNil(h.usageLogStore.activeSession(for: "orphan"))
+        XCTAssertTrue(Set(h.alerts.cancelledPassKeys).isSuperset(of: ["binance", "lemon-cash", "orphan"]))
+
+        // 4. Unlock via cooldown -> resetStoredActivityData SUCCEEDS, wipes events + passes, preserves all rules/lock/appearance
+        await h.router.requestSettingsUnlock()
+        h.clock.advance(by: 3600)
+        h.router.activateCooldownUnlock()
+        XCTAssertTrue(h.router.canModifyExistingRules())
+
+        h.passStore.grantPass(for: "Binance", minutes: 10, at: h.clock.now())
+        let metricsRevBefore = h.router.metricsRevision
+        XCTAssertTrue(h.router.resetStoredActivityData())
+        XCTAssertEqual(h.router.metricsRevision, metricsRevBefore + 1)
+        XCTAssertTrue(h.usageLogStore.allEvents().isEmpty)
+        XCTAssertTrue(h.passStore.activePasses(at: h.clock.now()).isEmpty)
+
+        // Rules, settingsLock, and appearance are 100% intact
+        let preserved = h.configStore.load()
+        XCTAssertEqual(preserved.apps.count, 2)
+        XCTAssertEqual(preserved.appearance, .light)
+        XCTAssertTrue(preserved.settingsLock.isEnabled)
+    }
 }

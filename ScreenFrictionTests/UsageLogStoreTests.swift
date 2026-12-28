@@ -108,4 +108,51 @@ final class UsageLogStoreTests: XCTestCase {
         store.clearActiveSession(passKey: "binance")
         XCTAssertNil(store.endActiveSessionSegment(passKey: "binance", at: t0.addingTimeInterval(50_000)))
     }
+
+    func testClearAllActiveSessionsAndResetAllPersistCleanly() {
+        let dir = Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let cal = Self.makeCalendar()
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let store = UsageLogStore(directoryURL: dir, clock: { t0 }, calendar: cal)
+
+        let e1 = store.record(UsageEvent(
+            timestamp: t0,
+            dayKey: UsageLogStore.dayKey(for: t0, calendar: cal),
+            passKey: "binance",
+            appName: "Binance",
+            kind: .entered,
+            holdSecondsWaited: 10,
+            passMinutesGranted: 5
+        ))
+        let e2 = store.record(UsageEvent(
+            timestamp: t0,
+            dayKey: UsageLogStore.dayKey(for: t0, calendar: cal),
+            passKey: "lemon cash",
+            appName: "Lemon Cash",
+            kind: .resisted,
+            holdSecondsWaited: 4
+        ))
+
+        store.startActiveSession(passKey: "binance", eventID: e1.id, at: t0)
+        store.startActiveSession(passKey: "lemon cash", eventID: e2.id, at: t0)
+
+        let clearedSessions = Set(store.clearAllActiveSessions())
+        XCTAssertEqual(clearedSessions, Set(["binance", "lemon cash"]))
+        XCTAssertNil(store.activeSession(for: "binance"))
+        XCTAssertNil(store.activeSession(for: "lemon cash"))
+        XCTAssertEqual(store.allEvents().count, 2)
+
+        store.startActiveSession(passKey: "binance", eventID: e1.id, at: t0)
+        let resetSessionKeys = Set(store.resetAll())
+        XCTAssertEqual(resetSessionKeys, Set(["binance"]))
+        XCTAssertTrue(store.allEvents().isEmpty)
+        XCTAssertNil(store.activeSession(for: "binance"))
+
+        // Verify persisted empty across fresh instance
+        let reloaded = UsageLogStore(directoryURL: dir, clock: { t0 }, calendar: cal)
+        XCTAssertTrue(reloaded.allEvents().isEmpty)
+        XCTAssertNil(reloaded.activeSession(for: "binance"))
+    }
 }
