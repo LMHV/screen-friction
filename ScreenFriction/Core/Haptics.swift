@@ -30,34 +30,42 @@ public struct HapticDiagnosticResult: Equatable, Sendable {
     public let supportsCoreHaptics: Bool
     public let coreHapticsSucceeded: Bool
     public let isLowPowerModeEnabled: Bool
+    public let isMutedByUser: Bool
     public let errorSummary: String?
 
     public init(
         supportsCoreHaptics: Bool,
         coreHapticsSucceeded: Bool,
         isLowPowerModeEnabled: Bool,
+        isMutedByUser: Bool = false,
         errorSummary: String? = nil
     ) {
         self.supportsCoreHaptics = supportsCoreHaptics
         self.coreHapticsSucceeded = coreHapticsSucceeded
         self.isLowPowerModeEnabled = isLowPowerModeEnabled
+        self.isMutedByUser = isMutedByUser
         self.errorSummary = errorSummary
     }
 }
 
 @MainActor
 public protocol HapticsFeedback: Sendable {
+    func setIntensityPercent(_ percent: Int)
     func playReadyTick()
     func playCancelImpact()
     func playEnterSuccess()
     func playBreathingCue(for phase: BreathingPhase)
     func startBreathingSession(durationSeconds: Int, initialElapsedSeconds: Double)
     func stopBreathingSession()
+    func playLevelPreviewPulse()
     @discardableResult
     func runDiagnosticPulse() -> HapticDiagnosticResult
 }
 
 public extension HapticsFeedback {
+    @MainActor
+    func setIntensityPercent(_ percent: Int) {}
+
     @MainActor
     func playBreathingCue(for phase: BreathingPhase) {}
 
@@ -73,12 +81,16 @@ public extension HapticsFeedback {
     func stopBreathingSession() {}
 
     @MainActor
+    func playLevelPreviewPulse() {}
+
+    @MainActor
     @discardableResult
     func runDiagnosticPulse() -> HapticDiagnosticResult {
         HapticDiagnosticResult(
             supportsCoreHaptics: false,
             coreHapticsSucceeded: false,
             isLowPowerModeEnabled: false,
+            isMutedByUser: false,
             errorSummary: nil
         )
     }
@@ -135,6 +147,7 @@ public final class SystemHaptics: HapticsFeedback {
 
     private var loopTask: Task<Void, Never>?
     private var isCoreHapticsActive = false
+    private var intensityPercent: Int = ScreenFrictionConfig.defaultHapticIntensityPercent
     private var sessionToken: UInt64 = 0
     private var recoveryAttempts = 0
     private var sessionTotalDuration: Double = 0
@@ -152,24 +165,48 @@ public final class SystemHaptics: HapticsFeedback {
 
     public nonisolated init() {}
 
+    public func setIntensityPercent(_ percent: Int) {
+        let clamped = ScreenFrictionConfig.clampHapticIntensityPercent(percent)
+        intensityPercent = clamped
+        if clamped == 0 {
+            stopBreathingSession()
+        }
+    }
+
     // MARK: - One-Shot Cues
 
     public func playReadyTick() {
+        guard intensityPercent > 0 else {
+            stopBreathingSession()
+            return
+        }
         stopBreathingPlayback(stopEngine: false)
         let events = [
             CHHapticEvent(
                 eventType: .hapticTransient,
                 parameters: [
-                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.78),
-                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.50),
+                    CHHapticEventParameter(
+                        parameterID: .hapticIntensity,
+                        value: Self.scaledIntensity(0.78, percent: intensityPercent)
+                    ),
+                    CHHapticEventParameter(
+                        parameterID: .hapticSharpness,
+                        value: Self.scaledEffectiveSharpness(0.50, percent: intensityPercent)
+                    ),
                 ],
                 relativeTime: 0.0
             ),
             CHHapticEvent(
                 eventType: .hapticTransient,
                 parameters: [
-                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 1.0),
-                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.80),
+                    CHHapticEventParameter(
+                        parameterID: .hapticIntensity,
+                        value: Self.scaledIntensity(1.0, percent: intensityPercent)
+                    ),
+                    CHHapticEventParameter(
+                        parameterID: .hapticSharpness,
+                        value: Self.scaledEffectiveSharpness(0.80, percent: intensityPercent)
+                    ),
                 ],
                 relativeTime: 0.11
             ),
@@ -180,13 +217,23 @@ public final class SystemHaptics: HapticsFeedback {
     }
 
     public func playCancelImpact() {
+        guard intensityPercent > 0 else {
+            stopBreathingSession()
+            return
+        }
         stopBreathingPlayback(stopEngine: false)
         let events = [
             CHHapticEvent(
                 eventType: .hapticTransient,
                 parameters: [
-                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.82),
-                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.45),
+                    CHHapticEventParameter(
+                        parameterID: .hapticIntensity,
+                        value: Self.scaledIntensity(0.82, percent: intensityPercent)
+                    ),
+                    CHHapticEventParameter(
+                        parameterID: .hapticSharpness,
+                        value: Self.scaledEffectiveSharpness(0.45, percent: intensityPercent)
+                    ),
                 ],
                 relativeTime: 0.0
             ),
@@ -197,21 +244,37 @@ public final class SystemHaptics: HapticsFeedback {
     }
 
     public func playEnterSuccess() {
+        guard intensityPercent > 0 else {
+            stopBreathingSession()
+            return
+        }
         stopBreathingPlayback(stopEngine: false)
         let events = [
             CHHapticEvent(
                 eventType: .hapticTransient,
                 parameters: [
-                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.72),
-                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.35),
+                    CHHapticEventParameter(
+                        parameterID: .hapticIntensity,
+                        value: Self.scaledIntensity(0.72, percent: intensityPercent)
+                    ),
+                    CHHapticEventParameter(
+                        parameterID: .hapticSharpness,
+                        value: Self.scaledEffectiveSharpness(0.35, percent: intensityPercent)
+                    ),
                 ],
                 relativeTime: 0.0
             ),
             CHHapticEvent(
                 eventType: .hapticTransient,
                 parameters: [
-                    CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.96),
-                    CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.70),
+                    CHHapticEventParameter(
+                        parameterID: .hapticIntensity,
+                        value: Self.scaledIntensity(0.96, percent: intensityPercent)
+                    ),
+                    CHHapticEventParameter(
+                        parameterID: .hapticSharpness,
+                        value: Self.scaledEffectiveSharpness(0.70, percent: intensityPercent)
+                    ),
                 ],
                 relativeTime: 0.10
             ),
@@ -221,17 +284,105 @@ public final class SystemHaptics: HapticsFeedback {
         }
     }
 
+    public func playLevelPreviewPulse() {
+        guard intensityPercent > 0 else {
+            stopBreathingSession()
+            return
+        }
+        stopBreathingPlayback(stopEngine: false)
+        let duration = 0.28
+        let waveEvent = CHHapticEvent(
+            eventType: .hapticContinuous,
+            parameters: [
+                CHHapticEventParameter(parameterID: .hapticIntensity, value: 1.0),
+                CHHapticEventParameter(parameterID: .hapticSharpness, value: Self.baseContinuousSharpness),
+                CHHapticEventParameter(parameterID: .sustained, value: 1.0),
+            ],
+            relativeTime: 0.0,
+            duration: duration
+        )
+        let intensityCurve = CHHapticParameterCurve(
+            parameterID: .hapticIntensityControl,
+            controlPoints: [
+                CHHapticParameterCurve.ControlPoint(
+                    relativeTime: 0.0,
+                    value: Self.scaledIntensity(0.55, percent: intensityPercent)
+                ),
+                CHHapticParameterCurve.ControlPoint(
+                    relativeTime: 0.16,
+                    value: Self.scaledIntensity(0.95, percent: intensityPercent)
+                ),
+                CHHapticParameterCurve.ControlPoint(
+                    relativeTime: duration,
+                    value: Self.scaledIntensity(0.35, percent: intensityPercent)
+                ),
+            ],
+            relativeTime: 0.0
+        )
+        let sharpnessCurve = CHHapticParameterCurve(
+            parameterID: .hapticSharpnessControl,
+            controlPoints: [
+                CHHapticParameterCurve.ControlPoint(
+                    relativeTime: 0.0,
+                    value: Self.scaledSharpnessDelta(0.0, percent: intensityPercent)
+                ),
+                CHHapticParameterCurve.ControlPoint(
+                    relativeTime: 0.16,
+                    value: Self.scaledSharpnessDelta(0.30, percent: intensityPercent)
+                ),
+                CHHapticParameterCurve.ControlPoint(
+                    relativeTime: duration,
+                    value: Self.scaledSharpnessDelta(-0.08, percent: intensityPercent)
+                ),
+            ],
+            relativeTime: 0.0
+        )
+        let accentTick = CHHapticEvent(
+            eventType: .hapticTransient,
+            parameters: [
+                CHHapticEventParameter(
+                    parameterID: .hapticIntensity,
+                    value: Self.scaledIntensity(0.90, percent: intensityPercent)
+                ),
+                CHHapticEventParameter(
+                    parameterID: .hapticSharpness,
+                    value: Self.scaledEffectiveSharpness(0.58, percent: intensityPercent)
+                ),
+            ],
+            relativeTime: 0.02
+        )
+        if case .failure = playOneShotPattern(
+            events: [waveEvent],
+            parameterCurves: [intensityCurve, sharpnessCurve],
+            markerEvents: [accentTick]
+        ) {
+            triggerUIKitCancel()
+        }
+    }
+
     @discardableResult
     public func runDiagnosticPulse() -> HapticDiagnosticResult {
-        stopBreathingPlayback(stopEngine: false)
         let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         let supports = CHHapticEngine.capabilitiesForHardware().supportsHaptics
+        guard intensityPercent > 0 else {
+            stopBreathingSession()
+            return HapticDiagnosticResult(
+                supportsCoreHaptics: supports,
+                coreHapticsSucceeded: false,
+                isLowPowerModeEnabled: lowPower,
+                isMutedByUser: true,
+                errorSummary: nil
+            )
+        }
+
+        stopBreathingPlayback(stopEngine: false)
         guard supports else {
             triggerUIKitHeavyFallback()
             return HapticDiagnosticResult(
                 supportsCoreHaptics: false,
                 coreHapticsSucceeded: false,
                 isLowPowerModeEnabled: lowPower,
+                isMutedByUser: false,
                 errorSummary: nil
             )
         }
@@ -250,34 +401,64 @@ public final class SystemHaptics: HapticsFeedback {
         let intensityCurve = CHHapticParameterCurve(
             parameterID: .hapticIntensityControl,
             controlPoints: [
-                CHHapticParameterCurve.ControlPoint(relativeTime: 0.0, value: 0.48),
-                CHHapticParameterCurve.ControlPoint(relativeTime: 0.65, value: 1.0),
-                CHHapticParameterCurve.ControlPoint(relativeTime: duration, value: 0.35),
+                CHHapticParameterCurve.ControlPoint(
+                    relativeTime: 0.0,
+                    value: Self.scaledIntensity(0.48, percent: intensityPercent)
+                ),
+                CHHapticParameterCurve.ControlPoint(
+                    relativeTime: 0.65,
+                    value: Self.scaledIntensity(0.98, percent: intensityPercent)
+                ),
+                CHHapticParameterCurve.ControlPoint(
+                    relativeTime: duration,
+                    value: Self.scaledIntensity(0.35, percent: intensityPercent)
+                ),
             ],
             relativeTime: 0.0
         )
         let sharpnessCurve = CHHapticParameterCurve(
             parameterID: .hapticSharpnessControl,
             controlPoints: [
-                CHHapticParameterCurve.ControlPoint(relativeTime: 0.0, value: 0.0),
-                CHHapticParameterCurve.ControlPoint(relativeTime: 0.65, value: 0.40),
-                CHHapticParameterCurve.ControlPoint(relativeTime: duration, value: -0.10),
+                CHHapticParameterCurve.ControlPoint(
+                    relativeTime: 0.0,
+                    value: Self.scaledSharpnessDelta(0.0, percent: intensityPercent)
+                ),
+                CHHapticParameterCurve.ControlPoint(
+                    relativeTime: 0.65,
+                    value: Self.scaledSharpnessDelta(0.40, percent: intensityPercent)
+                ),
+                CHHapticParameterCurve.ControlPoint(
+                    relativeTime: duration,
+                    value: Self.scaledSharpnessDelta(-0.10, percent: intensityPercent)
+                ),
             ],
             relativeTime: 0.0
         )
         let startTick = CHHapticEvent(
             eventType: .hapticTransient,
             parameters: [
-                CHHapticEventParameter(parameterID: .hapticIntensity, value: 0.95),
-                CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.60),
+                CHHapticEventParameter(
+                    parameterID: .hapticIntensity,
+                    value: Self.scaledIntensity(0.95, percent: intensityPercent)
+                ),
+                CHHapticEventParameter(
+                    parameterID: .hapticSharpness,
+                    value: Self.scaledEffectiveSharpness(0.60, percent: intensityPercent)
+                ),
             ],
             relativeTime: 0.02
         )
         let endTick = CHHapticEvent(
             eventType: .hapticTransient,
             parameters: [
-                CHHapticEventParameter(parameterID: .hapticIntensity, value: 1.0),
-                CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.80),
+                CHHapticEventParameter(
+                    parameterID: .hapticIntensity,
+                    value: Self.scaledIntensity(1.0, percent: intensityPercent)
+                ),
+                CHHapticEventParameter(
+                    parameterID: .hapticSharpness,
+                    value: Self.scaledEffectiveSharpness(0.80, percent: intensityPercent)
+                ),
             ],
             relativeTime: 1.25
         )
@@ -292,6 +473,7 @@ public final class SystemHaptics: HapticsFeedback {
                 supportsCoreHaptics: true,
                 coreHapticsSucceeded: true,
                 isLowPowerModeEnabled: lowPower,
+                isMutedByUser: false,
                 errorSummary: nil
             )
         case let .failure(error):
@@ -301,6 +483,7 @@ public final class SystemHaptics: HapticsFeedback {
                 supportsCoreHaptics: true,
                 coreHapticsSucceeded: false,
                 isLowPowerModeEnabled: lowPower,
+                isMutedByUser: false,
                 errorSummary: "\(nsError.domain) (\(nsError.code))"
             )
         }
@@ -311,7 +494,7 @@ public final class SystemHaptics: HapticsFeedback {
     public func playBreathingCue(for phase: BreathingPhase) {
         // When CoreHaptics continuous breath wave is actively driving the Taptic Engine,
         // skip discrete fallback taps so the tactile wave stays seamless.
-        guard !isCoreHapticsActive else { return }
+        guard !isCoreHapticsActive, intensityPercent > 0 else { return }
         triggerUIKitBreathingFallback(for: phase)
     }
 
@@ -319,6 +502,10 @@ public final class SystemHaptics: HapticsFeedback {
         durationSeconds: Int,
         initialElapsedSeconds: Double = 0
     ) {
+        guard intensityPercent > 0 else {
+            stopBreathingSession()
+            return
+        }
         stopBreathingPlayback(stopEngine: false)
 
         sessionToken &+= 1
@@ -576,13 +763,13 @@ public final class SystemHaptics: HapticsFeedback {
             )
 
             let intensityPoints = Self.slicedControlPoints(
-                Self.canonicalIntensityCurve,
+                Self.scaledIntensityCurve(for: intensityPercent),
                 startOffset: safeOffset,
                 duration: safeDuration
             ).map { CHHapticParameterCurve.ControlPoint(relativeTime: $0.time, value: $0.value) }
 
             let sharpnessPoints = Self.slicedControlPoints(
-                Self.canonicalSharpnessDeltaCurve,
+                Self.scaledSharpnessDeltaCurve(for: intensityPercent),
                 startOffset: safeOffset,
                 duration: safeDuration
             ).map { CHHapticParameterCurve.ControlPoint(relativeTime: $0.time, value: $0.value) }
@@ -608,7 +795,7 @@ public final class SystemHaptics: HapticsFeedback {
 
             // Separate transient markers so continuous parameter curves never attenuate or distort them.
             let markerSpecs = Self.slicedMarkers(
-                Self.canonicalPhaseMarkers,
+                Self.scaledMarkers(for: intensityPercent),
                 startOffset: safeOffset,
                 duration: safeDuration
             )
@@ -696,7 +883,55 @@ public final class SystemHaptics: HapticsFeedback {
         }
     }
 
-    // MARK: - Pure Curve & Marker Slicing (Unit-Tested)
+    // MARK: - Pure Scaling, Curve & Marker Slicing (Unit-Tested)
+
+    internal static func scaledIntensity(_ base: Float, percent: Int) -> Float {
+        let clampedPercent = ScreenFrictionConfig.clampHapticIntensityPercent(percent)
+        guard clampedPercent > 0, base > 0 else { return 0 }
+        let gain = Float(clampedPercent) / Float(ScreenFrictionConfig.defaultHapticIntensityPercent)
+        return min(1.0, max(0.02, base * gain))
+    }
+
+    internal static func scaledEffectiveSharpness(_ baseSharpness: Float, percent: Int) -> Float {
+        let clampedPercent = ScreenFrictionConfig.clampHapticIntensityPercent(percent)
+        let shift = (Float(clampedPercent) - Float(ScreenFrictionConfig.defaultHapticIntensityPercent)) / 100.0 * 0.60
+        return min(0.95, max(0.05, baseSharpness + shift))
+    }
+
+    internal static func scaledSharpnessDelta(_ baseDelta: Float, percent: Int) -> Float {
+        let effective = scaledEffectiveSharpness(baseContinuousSharpness + baseDelta, percent: percent)
+        return effective - baseContinuousSharpness
+    }
+
+    internal static func scaledIntensityCurve(for percent: Int) -> [HapticCurvePoint] {
+        canonicalIntensityCurve.map { point in
+            HapticCurvePoint(
+                time: point.time,
+                value: scaledIntensity(point.value, percent: percent)
+            )
+        }
+    }
+
+    internal static func scaledSharpnessDeltaCurve(for percent: Int) -> [HapticCurvePoint] {
+        canonicalSharpnessDeltaCurve.map { point in
+            HapticCurvePoint(
+                time: point.time,
+                value: scaledSharpnessDelta(point.value, percent: percent)
+            )
+        }
+    }
+
+    internal static func scaledMarkers(for percent: Int) -> [HapticMarkerSpec] {
+        let clampedPercent = ScreenFrictionConfig.clampHapticIntensityPercent(percent)
+        guard clampedPercent > 0 else { return [] }
+        return canonicalPhaseMarkers.map { marker in
+            HapticMarkerSpec(
+                time: marker.time,
+                intensity: scaledIntensity(marker.intensity, percent: clampedPercent),
+                sharpness: scaledEffectiveSharpness(marker.sharpness, percent: clampedPercent)
+            )
+        }
+    }
 
     internal static func slicedControlPoints(
         _ points: [HapticCurvePoint],
@@ -781,34 +1016,39 @@ public final class SystemHaptics: HapticsFeedback {
 
     private func triggerUIKitBreathingFallback(for phase: BreathingPhase) {
         #if canImport(UIKit)
+        guard intensityPercent > 0 else { return }
         let gen = breathingGenerator(for: phase)
         gen.prepare()
+        let base: Float
         switch phase {
         case .inhale:
-            gen.impactOccurred(intensity: 0.90)
+            base = 0.90
         case .hold:
-            gen.impactOccurred(intensity: 0.72)
+            base = 0.72
         case .exhale:
-            gen.impactOccurred(intensity: 0.85)
+            base = 0.85
         }
+        gen.impactOccurred(intensity: CGFloat(Self.scaledIntensity(base, percent: intensityPercent)))
         #endif
     }
 
     private func triggerUIKitCancel() {
         #if canImport(UIKit)
+        guard intensityPercent > 0 else { return }
         let gen = cancelFallback ?? UIImpactFeedbackGenerator(style: .medium)
         cancelFallback = gen
         gen.prepare()
-        gen.impactOccurred(intensity: 0.85)
+        gen.impactOccurred(intensity: CGFloat(Self.scaledIntensity(0.85, percent: intensityPercent)))
         #endif
     }
 
     private func triggerUIKitHeavyFallback() {
         #if canImport(UIKit)
+        guard intensityPercent > 0 else { return }
         let gen = heavyFallback ?? UIImpactFeedbackGenerator(style: .heavy)
         heavyFallback = gen
         gen.prepare()
-        gen.impactOccurred(intensity: 1.0)
+        gen.impactOccurred(intensity: CGFloat(Self.scaledIntensity(1.0, percent: intensityPercent)))
         #endif
     }
 

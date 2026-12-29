@@ -487,6 +487,12 @@ public enum AppAppearance: String, Codable, CaseIterable, Identifiable, Equatabl
 }
 
 public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
+    public static let defaultHapticIntensityPercent = 75
+
+    public static func clampHapticIntensityPercent(_ value: Int) -> Int {
+        min(100, max(0, value))
+    }
+
     public var schemaVersion: Int
     public var defaults: GlobalRuleDefaults
     public var apps: [AppRule]
@@ -496,6 +502,7 @@ public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
     public var appearance: AppAppearance
     public var guidedBreathingEnabled: Bool
     public var breathingStyle: BreathingAnimationStyle
+    public var hapticIntensityPercent: Int
     public var repeatOvertimeAlerts: Bool
 
     private enum CodingKeys: String, CodingKey {
@@ -508,6 +515,7 @@ public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
         case appearance
         case guidedBreathingEnabled
         case breathingStyle
+        case hapticIntensityPercent
         case repeatOvertimeAlerts
     }
 
@@ -521,6 +529,7 @@ public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
         appearance: AppAppearance = .system,
         guidedBreathingEnabled: Bool = true,
         breathingStyle: BreathingAnimationStyle = .hoberman,
+        hapticIntensityPercent: Int = ScreenFrictionConfig.defaultHapticIntensityPercent,
         repeatOvertimeAlerts: Bool = true
     ) {
         self.schemaVersion = schemaVersion
@@ -532,6 +541,7 @@ public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
         self.appearance = appearance
         self.guidedBreathingEnabled = guidedBreathingEnabled
         self.breathingStyle = breathingStyle
+        self.hapticIntensityPercent = Self.clampHapticIntensityPercent(hapticIntensityPercent)
         self.repeatOvertimeAlerts = repeatOvertimeAlerts
     }
 
@@ -548,6 +558,9 @@ public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
         self.guidedBreathingEnabled = try container.decodeIfPresent(Bool.self, forKey: .guidedBreathingEnabled) ?? true
         let rawStyle = try container.decodeIfPresent(String.self, forKey: .breathingStyle)
         self.breathingStyle = rawStyle.flatMap(BreathingAnimationStyle.init(rawValue:)) ?? .hoberman
+        let rawIntensity = try container.decodeIfPresent(Int.self, forKey: .hapticIntensityPercent)
+            ?? Self.defaultHapticIntensityPercent
+        self.hapticIntensityPercent = Self.clampHapticIntensityPercent(rawIntensity)
         self.repeatOvertimeAlerts = try container.decodeIfPresent(Bool.self, forKey: .repeatOvertimeAlerts) ?? true
     }
 
@@ -578,6 +591,7 @@ public struct ScreenFrictionConfig: Codable, Equatable, Sendable {
             appearance: .system,
             guidedBreathingEnabled: true,
             breathingStyle: .hoberman,
+            hapticIntensityPercent: Self.defaultHapticIntensityPercent,
             repeatOvertimeAlerts: true
         )
     }

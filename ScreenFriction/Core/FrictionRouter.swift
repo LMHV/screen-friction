@@ -124,6 +124,7 @@ public final class FrictionRouter {
         self.overtimeAlerts = overtimeAlerts
         self.clock = clock
         self.calendar = calendar
+        self.haptics.setIntensityPercent(configStore.load().hapticIntensityPercent)
     }
 
     // MARK: - Policy Evaluation & Presentation
@@ -296,16 +297,19 @@ public final class FrictionRouter {
         sessionID: UUID,
         elapsedSeconds: Double = 0
     ) {
+        let config = configStore.load()
         guard let session = activeSession,
               session.id == sessionID,
               !session.isHardBlocked,
-              configStore.load().guidedBreathingEnabled
+              config.guidedBreathingEnabled,
+              config.hapticIntensityPercent > 0
         else {
             return
         }
         guard activeBreathingSessionID != sessionID else { return }
         let clampedElapsed = max(0, elapsedSeconds)
         guard Double(session.holdSeconds) - clampedElapsed > 0.15 else { return }
+        haptics.setIntensityPercent(config.hapticIntensityPercent)
         activeBreathingSessionID = sessionID
         haptics.startBreathingSession(
             durationSeconds: session.holdSeconds,
@@ -328,10 +332,12 @@ public final class FrictionRouter {
         phaseIndex: Int,
         phase: BreathingPhase
     ) {
+        let config = configStore.load()
         guard let session = activeSession,
               session.id == sessionID,
               !session.isHardBlocked,
-              configStore.load().guidedBreathingEnabled
+              config.guidedBreathingEnabled,
+              config.hapticIntensityPercent > 0
         else {
             return
         }
@@ -621,6 +627,22 @@ public final class FrictionRouter {
     public func saveBreathingStyle(_ style: BreathingAnimationStyle) {
         configStore.updateBreathingStyle(style)
         configRevision += 1
+    }
+
+    public func saveHapticIntensityPercent(_ percent: Int) {
+        let clamped = ScreenFrictionConfig.clampHapticIntensityPercent(percent)
+        configStore.updateHapticIntensityPercent(clamped)
+        haptics.setIntensityPercent(clamped)
+        if clamped == 0 {
+            activeBreathingSessionID = nil
+            haptics.stopBreathingSession()
+        }
+        configRevision += 1
+    }
+
+    public func playHapticLevelPreview() {
+        haptics.setIntensityPercent(configStore.load().hapticIntensityPercent)
+        haptics.playLevelPreviewPulse()
     }
 
     public func saveRepeatOvertimeAlerts(_ enabled: Bool) {
@@ -922,7 +944,8 @@ public final class FrictionRouter {
 
     @discardableResult
     public func runHapticDiagnosticPulse() -> HapticDiagnosticResult {
-        haptics.runDiagnosticPulse()
+        haptics.setIntensityPercent(configStore.load().hapticIntensityPercent)
+        return haptics.runDiagnosticPulse()
     }
 
     // MARK: - Private Helpers

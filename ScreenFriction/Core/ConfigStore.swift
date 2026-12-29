@@ -235,6 +235,15 @@ public final class ConfigStore: @unchecked Sendable {
         }
     }
 
+    public func updateHapticIntensityPercent(_ percent: Int) {
+        let clamped = ScreenFrictionConfig.clampHapticIntensityPercent(percent)
+        withLock {
+            var config = loadLocked()
+            config.hapticIntensityPercent = clamped
+            saveLocked(config)
+        }
+    }
+
     public func updateRepeatOvertimeAlerts(_ enabled: Bool) {
         withLock {
             var config = loadLocked()
