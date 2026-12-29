@@ -981,6 +981,7 @@ final class FrictionRouterTests: XCTestCase {
         // Fresh router created from persisted non-default value (35%) syncs 35% on init
         h.configStore.updateHapticIntensityPercent(35)
         let freshHaptics = MockHaptics()
+        let clock = h.clock
         _ = FrictionRouter(
             passStore: h.passStore,
             configStore: h.configStore,
@@ -988,7 +989,7 @@ final class FrictionRouterTests: XCTestCase {
             exitCoordinator: h.exit,
             haptics: freshHaptics,
             overtimeAlerts: h.alerts,
-            clock: { h.clock.now() }
+            clock: { clock.now() }
         )
         XCTAssertEqual(freshHaptics.intensityPercentHistory, [35])
     }
