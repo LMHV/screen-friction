@@ -1118,6 +1118,6 @@ final class FrictionRouterTests: XCTestCase {
         h.clock.advance(by: 20 * 60) // past 2m pass + 12m pre-armed cooldown
         h.router.handleAppClosed(appName: nil)
         let lemonCooldown = h.router.activeCooldowns().first(where: { $0.passKey == "lemon-cash" })
-        XCTAssertEqual(lemonCooldown?.appName, "Lemon Cash")
+        XCTAssertEqual(lemonCooldown?.displayName, "Lemon Cash")
     }
 }
