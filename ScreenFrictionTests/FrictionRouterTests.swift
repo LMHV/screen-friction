@@ -1059,10 +1059,65 @@ final class FrictionRouterTests: XCTestCase {
         XCTAssertNil(h.usageLogStore.activeSession(for: "binance")?.segmentStartedAt)
         XCTAssertEqual(h.alerts.cancelledPassKeys.filter { $0 == "binance" }.count, binCancelsBefore + 1)
 
-        // 5. Lingering snoozed alert with NO open live session: `handleAppClosed(appName: nil)` cancels pending alerts without revoking passes
-        let cancelsBeforeFallback = h.alerts.cancelledPassKeys.filter { $0 == "instagram" }.count
+        // 5. Lingering snoozed alert with NO open live session: `nil`, `"SpringBoard"`, and configured-but-closed `"Binance"`
+        //    all cancel lingering alerts across Instagram without revoking passes or pushing cooldowns forward
+        let igCooldownBeforeDup = h.passStore.activeCooldownEnd(for: "Instagram", at: h.clock.now().addingTimeInterval(400))
+        let cancelsBeforeNil = h.alerts.cancelledPassKeys.filter { $0 == "instagram" }.count
         h.router.handleAppClosed(appName: nil)
-        XCTAssertEqual(h.alerts.cancelledPassKeys.filter { $0 == "instagram" }.count, cancelsBeforeFallback + 1)
+        XCTAssertEqual(h.alerts.cancelledPassKeys.filter { $0 == "instagram" }.count, cancelsBeforeNil + 1)
+
+        h.clock.advance(by: 60)
+        h.router.handleAppClosed(appName: "SpringBoard")
+        XCTAssertEqual(h.alerts.cancelledPassKeys.filter { $0 == "instagram" }.count, cancelsBeforeNil + 2)
+
+        h.router.handleAppClosed(appName: "Binance")
+        XCTAssertEqual(h.alerts.cancelledPassKeys.filter { $0 == "instagram" }.count, cancelsBeforeNil + 3)
         XCTAssertTrue(h.passStore.hasActivePass(for: "Instagram", at: h.clock.now()))
+        XCTAssertEqual(
+            h.passStore.activeCooldownEnd(for: "Instagram", at: h.clock.now().addingTimeInterval(400)),
+            igCooldownBeforeDup
+        )
+
+        // 6. Whitespace ("   ") and unrelated app ("WhatsApp") close open live session; fast switch with nil & both < 2.5s closes ONLY oldest
+        h.passStore.revokeAllPasses(at: h.clock.now())
+        h.passStore.clearAllCooldowns()
+
+        _ = h.router.present(decision: h.router.evaluateAndResolve(appName: "Instagram"), isPreview: false)
+        await h.router.handleEnter()
+        h.clock.advance(by: 20)
+        h.router.handleAppClosed(appName: "   ")
+        XCTAssertNil(h.usageLogStore.activeSession(for: "instagram")?.segmentStartedAt)
+
+        await h.router.handleSilentAppOpen(appName: "Instagram")
+        h.clock.advance(by: 20)
+        h.router.handleAppClosed(appName: "WhatsApp")
+        XCTAssertNil(h.usageLogStore.activeSession(for: "instagram")?.segmentStartedAt)
+
+        // Fast switch where BOTH sessions are < 2.5s old (Instagram 1.0s earlier, Binance 0.2s earlier):
+        // closing with `nil` closes ONLY Instagram (oldest) and keeps Binance open!
+        await h.router.handleSilentAppOpen(appName: "Instagram")
+        h.clock.advance(by: 1.0)
+        _ = h.router.present(decision: h.router.evaluateAndResolve(appName: "Binance"), isPreview: false)
+        await h.router.handleEnter()
+        h.clock.advance(by: 0.2)
+        h.router.handleAppClosed(appName: nil)
+        XCTAssertNil(h.usageLogStore.activeSession(for: "instagram")?.segmentStartedAt)
+        XCTAssertNotNil(h.usageLogStore.activeSession(for: "binance")?.segmentStartedAt)
+        h.router.handleAppClosed(appName: nil)
+        XCTAssertNil(h.usageLogStore.activeSession(for: "binance")?.segmentStartedAt)
+
+        // 7. Multi-word app ("Lemon Cash") whose rule is deleted before post-expiry close preserves "Lemon Cash" display name in cooldown
+        var defaults = h.configStore.load().defaults
+        defaults.cooldownMinutes = 12
+        XCTAssertTrue(h.router.saveDefaults(defaults))
+        let lemonRule = AppRule(displayName: "Lemon Cash", isEnabled: true, baseHoldSeconds: 5, passMinutes: 2, cooldownMinutes: 12)
+        XCTAssertTrue(h.router.saveApp(lemonRule))
+        _ = h.router.present(decision: h.router.evaluateAndResolve(appName: "Lemon Cash"), isPreview: false)
+        await h.router.handleEnter()
+        XCTAssertTrue(h.router.deleteApp(id: lemonRule.id))
+        h.clock.advance(by: 20 * 60) // past 2m pass + 12m pre-armed cooldown
+        h.router.handleAppClosed(appName: nil)
+        let lemonCooldown = h.router.activeCooldowns().first(where: { $0.passKey == "lemon-cash" })
+        XCTAssertEqual(lemonCooldown?.appName, "Lemon Cash")
     }
 }

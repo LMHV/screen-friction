@@ -138,6 +138,12 @@ public final class UsageLogStore: @unchecked Sendable {
         }
     }
 
+    public func appName(forEventID eventID: UUID) -> String? {
+        withLock {
+            loadLocked().events.first(where: { $0.id == eventID })?.appName
+        }
+    }
+
     public func recordAutoClose(at now: Date? = nil) {
         let referenceDate = now ?? clock()
         withLock {

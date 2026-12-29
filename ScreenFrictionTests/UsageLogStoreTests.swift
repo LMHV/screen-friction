@@ -188,8 +188,18 @@ final class UsageLogStoreTests: XCTestCase {
         // Survives reload and resetAll()
         let reloaded = UsageLogStore(directoryURL: dir, clock: { closeTime }, calendar: cal)
         XCTAssertEqual(reloaded.lastAutoCloseAt(), closeTime)
+        XCTAssertEqual(reloaded.appName(forEventID: e1.id), "Instagram")
         _ = reloaded.resetAll()
         XCTAssertEqual(reloaded.lastAutoCloseAt(), closeTime)
         XCTAssertEqual(UsageLogStore(directoryURL: dir, clock: { closeTime }, calendar: cal).lastAutoCloseAt(), closeTime)
+
+        // Legacy events.json without `lastAutoCloseAt` decodes cleanly with `nil`
+        let legacyDir = Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: legacyDir) }
+        let legacyJSON = #"{"events":[],"activeSessions":{}}"#
+        try? Data(legacyJSON.utf8).write(to: legacyDir.appendingPathComponent("events.json"))
+        let legacyStore = UsageLogStore(directoryURL: legacyDir, clock: { t0 }, calendar: cal)
+        XCTAssertNil(legacyStore.lastAutoCloseAt())
+        XCTAssertTrue(legacyStore.allEvents().isEmpty)
     }
 }

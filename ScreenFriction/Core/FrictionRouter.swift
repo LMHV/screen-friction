@@ -563,23 +563,15 @@ public final class FrictionRouter {
             return
         }
 
-        // No open live segment matched.
+        // No open live segment exists (e.g. duplicate close or snoozed alert after prior close):
+        // cancel lingering overtime notifications across all active/configured/explicit keys
+        // without revoking passes or extending cooldowns.
+        var fallbackKeys = Set(passStore.activePasses(at: now).map(\.passKey))
+            .union(configStore.load().apps.map(\.passKey))
         if let explicitKey {
-            let config = configStore.load()
-            let isKnownProtected = config.apps.contains(where: { $0.passKey == explicitKey })
-                || passStore.hasActivePass(for: explicitKey, at: now)
-                || usageLogStore.activeSession(for: explicitKey) != nil
-            if isKnownProtected {
-                closeSingleAppSession(passKey: explicitKey, displayNameHint: trimmedExplicit, at: now)
-                return
-            }
+            fallbackKeys.insert(explicitKey)
         }
-
-        // Fallback when no open live segment exists (e.g. snoozed alert after prior close):
-        // cancel lingering overtime notifications without revoking passes or altering cooldowns.
-        let activePassKeys = passStore.activePasses(at: now).map(\.passKey)
-        let configuredKeys = configStore.load().apps.map(\.passKey)
-        for key in Set(activePassKeys).union(configuredKeys) {
+        for key in fallbackKeys {
             overtimeAlerts.cancelOvertimeAlert(passKey: key)
         }
     }
@@ -998,19 +990,38 @@ public final class FrictionRouter {
             return now.timeIntervalSince(startedAt) >= Self.fastSwitchGraceSeconds
         }
 
+        let oldestSessionKey: String? = openSessions
+            .sorted { lhs, rhs in
+                let lDate = lhs.segmentStartedAt ?? .distantFuture
+                let rDate = rhs.segmentStartedAt ?? .distantFuture
+                if lDate != rDate { return lDate < rDate }
+                return lhs.passKey < rhs.passKey
+            }
+            .first?.passKey
+
         if let explicitKey,
            let matched = openSessions.first(where: { $0.passKey == explicitKey }),
            let matchedStart = matched.segmentStartedAt
         {
             let isJustOpened = now.timeIntervalSince(matchedStart) < Self.fastSwitchGraceSeconds
-            if isJustOpened, !olderSessions.isEmpty {
-                return olderSessions.map(\.passKey)
+            if isJustOpened, openSessions.count > 1 {
+                if !olderSessions.isEmpty {
+                    return olderSessions.map(\.passKey)
+                }
+                if let oldestSessionKey, oldestSessionKey != explicitKey {
+                    return [oldestSessionKey]
+                }
             }
             return [explicitKey]
         }
 
-        if openSessions.count > 1, !olderSessions.isEmpty {
-            return olderSessions.map(\.passKey)
+        if openSessions.count > 1 {
+            if !olderSessions.isEmpty {
+                return olderSessions.map(\.passKey)
+            }
+            if let oldestSessionKey {
+                return [oldestSessionKey]
+            }
         }
         return openSessions.map(\.passKey)
     }
@@ -1022,18 +1033,21 @@ public final class FrictionRouter {
     ) {
         overtimeAlerts.cancelOvertimeAlert(passKey: key)
 
+        let existingSession = usageLogStore.activeSession(for: key)
         let hadActivePass = passStore.hasActivePass(for: key, at: now)
-        let hadOpenSegment = usageLogStore.activeSession(for: key)?.segmentStartedAt != nil
+        let hadOpenSegment = existingSession?.segmentStartedAt != nil
 
-        if hadActivePass {
+        if hadActivePass, hadOpenSegment {
             passStore.adjustCooldownOnEarlyClose(for: key, at: now)
-        } else if hadOpenSegment {
+        } else if !hadActivePass, hadOpenSegment {
             let config = configStore.load()
             let rule = config.apps.first(where: { $0.passKey == key })?.normalized()
             if rule?.isEnabled != false {
                 let cooldownMinutes = rule?.cooldownMinutes ?? config.defaults.normalized().cooldownMinutes
                 if cooldownMinutes > 0 {
+                    let eventAppName = existingSession.flatMap { usageLogStore.appName(forEventID: $0.eventID) }
                     let displayName = rule?.displayName
+                        ?? eventAppName
                         ?? displayNameHint.map(AppNameSanitizer.sanitize)
                         ?? key
                     passStore.startCooldown(for: displayName, minutes: cooldownMinutes, at: now)
