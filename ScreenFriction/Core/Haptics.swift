@@ -507,7 +507,7 @@ public final class SystemHaptics: HapticsFeedback {
         }
 
         switch reason {
-        case .applicationSuspended, .audioSessionInterrupt, .systemError:
+        case .applicationSuspended, .audioSessionInterrupt, .systemError, .gameControllerDisconnect:
             // Do not fight OS suspension, audio interruptions, or hardware errors with a retry loop.
             teardownBreathingToFallback()
         case .engineDestroyed:
@@ -643,13 +643,7 @@ public final class SystemHaptics: HapticsFeedback {
         markerEvents: [CHHapticEvent] = []
     ) -> Result<Void, Error> {
         guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else {
-            return .failure(
-                NSError(
-                    domain: CHHapticErrorDomain,
-                    code: CHHapticError.Code.notSupported.rawValue,
-                    userInfo: nil
-                )
-            )
+            return .failure(CHHapticError(.notSupported))
         }
 
         do {

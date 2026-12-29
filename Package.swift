@@ -17,6 +17,7 @@ let package = Package(
         .target(
             name: "ScreenFriction",
             path: "ScreenFriction",
+            exclude: ["App", "UI", "Resources"],
             sources: ["Core", "Intents"],
             swiftSettings: [
                 .swiftLanguageMode(.v6),
