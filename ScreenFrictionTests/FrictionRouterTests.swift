@@ -29,14 +29,20 @@ private final class MockHaptics: HapticsFeedback {
     private(set) var startedBreathingDurations: [Int] = []
     private(set) var startedBreathingOffsets: [Double] = []
     private(set) var stoppedBreathingCount = 0
+    private(set) var intensityPercentHistory: [Int] = []
+    private(set) var levelPreviewPulseCount = 0
     private(set) var diagnosticPulseCount = 0
     var diagnosticResult = HapticDiagnosticResult(
         supportsCoreHaptics: true,
         coreHapticsSucceeded: true,
         isLowPowerModeEnabled: false,
+        isMutedByUser: false,
         errorSummary: nil
     )
 
+    func setIntensityPercent(_ percent: Int) {
+        intensityPercentHistory.append(percent)
+    }
     func playReadyTick() { readyCount += 1 }
     func playCancelImpact() { cancelCount += 1 }
     func playEnterSuccess() { enterCount += 1 }
@@ -46,6 +52,7 @@ private final class MockHaptics: HapticsFeedback {
         startedBreathingOffsets.append(initialElapsedSeconds)
     }
     func stopBreathingSession() { stoppedBreathingCount += 1 }
+    func playLevelPreviewPulse() { levelPreviewPulseCount += 1 }
     func runDiagnosticPulse() -> HapticDiagnosticResult {
         diagnosticPulseCount += 1
         return diagnosticResult
@@ -932,5 +939,42 @@ final class FrictionRouterTests: XCTestCase {
         h.router.activateCooldownUnlock()
         XCTAssertTrue(h.router.resetStoredActivityData())
         XCTAssertFalse(h.passStore.hasActivePass(for: "Binance", at: h.clock.now()))
+    }
+
+    @MainActor
+    func testHapticIntensitySyncsOnInitStaysEditableWhenLockedStopsAtZeroAndPreviewsLevel() {
+        let h = Self.makeHarness()
+        defer { h.cleanup() }
+
+        // Router init syncs default 75% intensity to haptics engine
+        XCTAssertEqual(h.haptics.intensityPercentHistory.first, 75)
+
+        // Enable strict mode lock -> haptic intensity preference stays editable
+        let lock = SettingsLockConfig(isEnabled: true, mode: .cooldown, cooldownDelayMinutes: 60, unlockWindowMinutes: 15)
+        XCTAssertTrue(h.router.saveSettingsLock(lock))
+        XCTAssertFalse(h.router.canModifyExistingRules())
+
+        h.router.saveHapticIntensityPercent(100)
+        XCTAssertEqual(h.configStore.load().hapticIntensityPercent, 100)
+        XCTAssertEqual(h.haptics.intensityPercentHistory.last, 100)
+
+        h.router.playHapticLevelPreview()
+        XCTAssertEqual(h.haptics.levelPreviewPulseCount, 1)
+
+        // Active breathing session stops immediately when intensity drops to 0%, and new sessions do not start haptics at 0%
+        let session = h.router.startPreviewPause(for: "Binance")
+        h.router.handleBreathingSessionActive(sessionID: session.id, elapsedSeconds: 0)
+        let stopsBeforeZero = h.haptics.stoppedBreathingCount
+        let startsBeforeZero = h.haptics.startedBreathingDurations.count
+
+        h.router.saveHapticIntensityPercent(0)
+        XCTAssertEqual(h.configStore.load().hapticIntensityPercent, 0)
+        XCTAssertEqual(h.haptics.stoppedBreathingCount, stopsBeforeZero + 1)
+
+        let mutedSession = h.router.startPreviewPause(for: "Binance")
+        h.router.handleBreathingSessionActive(sessionID: mutedSession.id, elapsedSeconds: 0)
+        h.router.handleBreathingPhaseChanged(sessionID: mutedSession.id, phaseIndex: 0, phase: .inhale)
+        XCTAssertEqual(h.haptics.startedBreathingDurations.count, startsBeforeZero)
+        XCTAssertTrue(h.haptics.breathingCues.isEmpty)
     }
 }

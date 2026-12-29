@@ -468,18 +468,47 @@ public struct SettingsView: View {
                         breathingStylePicker(selectedStyle: config.breathingStyle)
                     }
 
+                    ThresholdSliderRow(
+                        title: "Intensidad de vibración",
+                        valueText: config.hapticIntensityPercent == 0
+                            ? "Apagada"
+                            : "\(config.hapticIntensityPercent)%",
+                        value: Binding(
+                            get: { config.hapticIntensityPercent },
+                            set: { newVal in
+                                if newVal != config.hapticIntensityPercent {
+                                    router.saveHapticIntensityPercent(newVal)
+                                }
+                            }
+                        ),
+                        in: 0...100,
+                        step: 5,
+                        tint: config.hapticIntensityPercent == 0
+                            ? ThresholdTheme.inkMuted
+                            : ThresholdTheme.accentSage,
+                        onEditingChanged: { editing in
+                            if !editing {
+                                router.playHapticLevelPreview()
+                            }
+                        }
+                    )
+
                     VStack(alignment: .leading, spacing: 8) {
                         Button("Probar háptico") {
                             let token = UUID()
                             hapticFeedbackToken = token
+                            let currentPercent = router.currentConfig().hapticIntensityPercent
                             let result = router.runHapticDiagnosticPulse()
-                            if result.coreHapticsSucceeded {
+                            if result.isMutedByUser {
+                                hapticFeedbackTint = ThresholdTheme.accentOchre
+                                hapticDiagnosticFeedback = "La vibración está en 0% (Apagada). Subí el slider de intensidad para probarla."
+                            } else if result.coreHapticsSucceeded {
                                 if result.isLowPowerModeEnabled {
                                     hapticFeedbackTint = ThresholdTheme.accentOchre
-                                    hapticDiagnosticFeedback = "Onda háptica enviada (CoreHaptics). Tenés Ahorro de batería activo: iOS puede atenuar la vibración. Si no sentís nada, revisá Ajustes de iOS → Accesibilidad → Tocar → Vibración."
+                                    hapticDiagnosticFeedback = "Onda háptica enviada al \(currentPercent)% (CoreHaptics). Tenés Ahorro de batería activo: iOS puede atenuar la vibración."
                                 } else {
                                     hapticFeedbackTint = ThresholdTheme.accentSage
-                                    hapticDiagnosticFeedback = "Onda háptica enviada (CoreHaptics). Si no la sentís, revisá Ajustes de iOS → Accesibilidad → Tocar → Vibración."
+                                    hapticDiagnosticFeedback = "Onda háptica enviada al \(currentPercent)% (CoreHaptics). Si no la sentís, revisá Ajustes de iOS → Accesibilidad → Tocar → Vibración."
                                 }
                             } else if !result.supportsCoreHaptics {
                                 hapticFeedbackTint = ThresholdTheme.accentOchre

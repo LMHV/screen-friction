@@ -88,8 +88,8 @@ jobs:
               info = plistlib.load(f)
           expected_sha = sys.argv[2]
           assert info.get("UIDeviceFamily") == [1], f"Unexpected UIDeviceFamily: {info.get('UIDeviceFamily')}"
-          assert info.get("CFBundleShortVersionString") == "2.6.0", f"Unexpected version: {info.get('CFBundleShortVersionString')}"
-          assert info.get("CFBundleVersion") == "9", f"Unexpected build: {info.get('CFBundleVersion')}"
+          assert info.get("CFBundleShortVersionString") == "2.7.0", f"Unexpected version: {info.get('CFBundleShortVersionString')}"
+          assert info.get("CFBundleVersion") == "10", f"Unexpected build: {info.get('CFBundleVersion')}"
           assert info.get("ScreenFrictionGitSHA") == expected_sha, f"Unexpected SHA: {info.get('ScreenFrictionGitSHA')} != {expected_sha}"
           assert "UIUserInterfaceStyle" not in info, f"Unexpected forced UIUserInterfaceStyle: {info.get('UIUserInterfaceStyle')}"
           assert info.get("UISupportedInterfaceOrientations") == ["UIInterfaceOrientationPortrait"], f"Unexpected orientations: {info.get('UISupportedInterfaceOrientations')}"

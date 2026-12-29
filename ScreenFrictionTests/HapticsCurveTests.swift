@@ -112,6 +112,61 @@ final class HapticsCurveTests: XCTestCase {
         XCTAssertEqual(shortHold[0].time, 0.02, accuracy: 0.001)
     }
 
+    @MainActor
+    func testIntensityAndSharpnessScalingIsMonotonicBoundedAndMatchesBaselineAt75Percent() {
+        // 0% silences intensity and markers completely
+        XCTAssertEqual(SystemHaptics.scaledIntensity(0.8, percent: 0), 0.0)
+        XCTAssertTrue(SystemHaptics.scaledMarkers(for: 0).isEmpty)
+        for point in SystemHaptics.scaledIntensityCurve(for: 0) {
+            XCTAssertEqual(point.value, 0.0)
+        }
+
+        // 75% matches canonical v2.6 baseline
+        let baseCurve = SystemHaptics.scaledIntensityCurve(for: 75)
+        for (scaled, canonical) in zip(baseCurve, SystemHaptics.canonicalIntensityCurve) {
+            XCTAssertEqual(scaled.value, canonical.value, accuracy: 0.0001)
+        }
+        let baseSharpness = SystemHaptics.scaledSharpnessDeltaCurve(for: 75)
+        for (scaled, canonical) in zip(baseSharpness, SystemHaptics.canonicalSharpnessDeltaCurve) {
+            XCTAssertEqual(scaled.value, canonical.value, accuracy: 0.0001)
+        }
+
+        // 100% is strictly stronger than 75% (below saturation) and stays within [0, 1]
+        XCTAssertGreaterThan(
+            SystemHaptics.scaledIntensity(0.58, percent: 100),
+            SystemHaptics.scaledIntensity(0.58, percent: 75)
+        )
+        XCTAssertGreaterThan(
+            SystemHaptics.scaledEffectiveSharpness(0.50, percent: 100),
+            SystemHaptics.scaledEffectiveSharpness(0.50, percent: 75)
+        )
+
+        // Monotonicity and CoreHaptics legal bounds across every 5% stop from 0% to 100%
+        var prevIntensity: Float = -1
+        var prevSharpness: Float = -1
+        for percent in stride(from: 0, through: 100, by: 5) {
+            let intensity = SystemHaptics.scaledIntensity(0.60, percent: percent)
+            XCTAssertGreaterThanOrEqual(intensity, prevIntensity)
+            XCTAssertGreaterThanOrEqual(intensity, 0.0)
+            XCTAssertLessThanOrEqual(intensity, 1.0)
+            prevIntensity = intensity
+
+            let sharpness = SystemHaptics.scaledEffectiveSharpness(0.50, percent: percent)
+            XCTAssertGreaterThanOrEqual(sharpness, prevSharpness)
+            XCTAssertGreaterThanOrEqual(sharpness, 0.0)
+            XCTAssertLessThanOrEqual(sharpness, 1.0)
+            prevSharpness = sharpness
+
+            for delta in SystemHaptics.scaledSharpnessDeltaCurve(for: percent) {
+                XCTAssertGreaterThanOrEqual(delta.value, -1.0)
+                XCTAssertLessThanOrEqual(delta.value, 1.0)
+                let effective = SystemHaptics.baseContinuousSharpness + delta.value
+                XCTAssertGreaterThanOrEqual(effective, 0.0)
+                XCTAssertLessThanOrEqual(effective, 1.0)
+            }
+        }
+    }
+
     private func assertStrictlyAscending(_ points: [HapticCurvePoint]) {
         for idx in 1..<points.count {
             XCTAssertLessThan(points[idx - 1].time, points[idx].time)

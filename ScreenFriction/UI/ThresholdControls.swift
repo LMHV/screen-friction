@@ -7,6 +7,7 @@ public struct ThresholdSliderRow: View {
     private let range: ClosedRange<Int>
     private let step: Int
     private let tint: Color
+    private let onEditingChanged: ((Bool) -> Void)?
 
     public init(
         title: String,
@@ -14,7 +15,8 @@ public struct ThresholdSliderRow: View {
         value: Binding<Int>,
         in range: ClosedRange<Int>,
         step: Int = 1,
-        tint: Color = ThresholdTheme.accentSage
+        tint: Color = ThresholdTheme.accentSage,
+        onEditingChanged: ((Bool) -> Void)? = nil
     ) {
         self.title = title
         self.valueText = valueText
@@ -22,6 +24,7 @@ public struct ThresholdSliderRow: View {
         self.range = range
         self.step = max(1, step)
         self.tint = tint
+        self.onEditingChanged = onEditingChanged
     }
 
     private var sliderBinding: Binding<Double> {
@@ -63,7 +66,10 @@ public struct ThresholdSliderRow: View {
             Slider(
                 value: sliderBinding,
                 in: Double(range.lowerBound)...Double(range.upperBound),
-                step: Double(step)
+                step: Double(step),
+                onEditingChanged: { editing in
+                    onEditingChanged?(editing)
+                }
             )
             .tint(tint)
         }

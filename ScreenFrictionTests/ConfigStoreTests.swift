@@ -328,11 +328,12 @@ final class ConfigStoreTests: XCTestCase {
         XCTAssertEqual(store.load().appearance, .light)
         XCTAssertEqual(store.load().apps.count, 1)
 
-        // v2.4 / v2.5 backwards-compatible defaults when absent in legacy JSON
+        // v2.4 / v2.5 / v2.7 backwards-compatible defaults when absent in legacy JSON
         XCTAssertEqual(loaded.apps[0].cooldownMinutes, 0)
         XCTAssertEqual(loaded.defaults.cooldownMinutes, 0)
         XCTAssertTrue(loaded.guidedBreathingEnabled)
         XCTAssertEqual(loaded.breathingStyle, .hoberman)
+        XCTAssertEqual(loaded.hapticIntensityPercent, 75)
         XCTAssertTrue(loaded.repeatOvertimeAlerts)
 
         // Cooldown persistence & normalization + preference updates
@@ -343,10 +344,16 @@ final class ConfigStoreTests: XCTestCase {
 
         store.updateGuidedBreathingEnabled(false)
         store.updateBreathingStyle(.fibonacci)
+        store.updateHapticIntensityPercent(135)
+        XCTAssertEqual(ConfigStore(directoryURL: dir).load().hapticIntensityPercent, 100)
+        store.updateHapticIntensityPercent(-20)
+        XCTAssertEqual(ConfigStore(directoryURL: dir).load().hapticIntensityPercent, 0)
+        store.updateHapticIntensityPercent(90)
         store.updateRepeatOvertimeAlerts(false)
         let reloadedPrefs = ConfigStore(directoryURL: dir).load()
         XCTAssertFalse(reloadedPrefs.guidedBreathingEnabled)
         XCTAssertEqual(reloadedPrefs.breathingStyle, .fibonacci)
+        XCTAssertEqual(reloadedPrefs.hapticIntensityPercent, 90)
         XCTAssertFalse(reloadedPrefs.repeatOvertimeAlerts)
     }
 }
