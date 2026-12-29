@@ -527,35 +527,66 @@ public final class FrictionRouter {
         }
     }
 
-    /// Called by `EndAppSessionIntent` (`When [Apps] is Closed`): keeps pass alive, cancels alert,
-    /// accumulates duration, and anchors any post-pass cooldown to this close timestamp (including
-    /// starting a fresh cooldown if a live session stayed open past pass expiry).
-    public func handleAppClosed(appName: String) {
+    private static let fastSwitchGraceSeconds: TimeInterval = 2.5
+
+    /// Called by `EndAppSessionIntent` (`When [Apps] is Closed`): keeps pass alive, cancels overtime alerts,
+    /// accumulates elapsed duration, and anchors any post-pass cooldown to this close timestamp.
+    /// When `appName` is omitted (1-action Shortcut) or carries an unrelated foreground name from `Get Current App`
+    /// (such as `"SpringBoard"` or the newly opened app), automatically resolves and closes the active open session(s).
+    public func handleAppClosed(appName: String? = nil) {
         let now = clock()
-        let key = AppNameSanitizer.passKey(for: appName)
-        overtimeAlerts.cancelOvertimeAlert(passKey: key)
+        usageLogStore.recordAutoClose(at: now)
+        metricsRevision += 1
 
-        let hadActivePass = passStore.hasActivePass(for: appName, at: now)
-        let hadOpenSegment = usageLogStore.activeSession(for: key)?.segmentStartedAt != nil
+        let trimmedExplicit = appName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let explicitKey: String?
+        if let trimmedExplicit,
+           trimmedExplicit.unicodeScalars.contains(where: { CharacterSet.alphanumerics.contains($0) })
+        {
+            explicitKey = AppNameSanitizer.passKey(for: trimmedExplicit)
+        } else {
+            explicitKey = nil
+        }
 
-        if hadActivePass {
-            passStore.adjustCooldownOnEarlyClose(for: appName, at: now)
-        } else if hadOpenSegment {
+        let openSessions = usageLogStore.openActiveSessions()
+        let targetKeys = resolveCloseTargetKeys(
+            explicitKey: explicitKey,
+            openSessions: openSessions,
+            at: now
+        )
+
+        if !targetKeys.isEmpty {
+            for key in targetKeys {
+                let hint = (key == explicitKey) ? trimmedExplicit : nil
+                closeSingleAppSession(passKey: key, displayNameHint: hint, at: now)
+            }
+            return
+        }
+
+        // No open live segment matched.
+        if let explicitKey {
             let config = configStore.load()
-            let rule = config.apps.first(where: { $0.passKey == key })?.normalized()
-            if rule?.isEnabled != false {
-                let cooldownMinutes = rule?.cooldownMinutes ?? config.defaults.normalized().cooldownMinutes
-                if cooldownMinutes > 0 {
-                    let displayName = rule?.displayName ?? AppNameSanitizer.sanitize(appName)
-                    passStore.startCooldown(for: displayName, minutes: cooldownMinutes, at: now)
-                    passesRevision += 1
-                }
+            let isKnownProtected = config.apps.contains(where: { $0.passKey == explicitKey })
+                || passStore.hasActivePass(for: explicitKey, at: now)
+                || usageLogStore.activeSession(for: explicitKey) != nil
+            if isKnownProtected {
+                closeSingleAppSession(passKey: explicitKey, displayNameHint: trimmedExplicit, at: now)
+                return
             }
         }
 
-        if usageLogStore.endActiveSessionSegment(passKey: key, at: now) != nil {
-            metricsRevision += 1
+        // Fallback when no open live segment exists (e.g. snoozed alert after prior close):
+        // cancel lingering overtime notifications without revoking passes or altering cooldowns.
+        let activePassKeys = passStore.activePasses(at: now).map(\.passKey)
+        let configuredKeys = configStore.load().apps.map(\.passKey)
+        for key in Set(activePassKeys).union(configuredKeys) {
+            overtimeAlerts.cancelOvertimeAlert(passKey: key)
         }
+    }
+
+    public func lastAutoCloseReceivedAt() -> Date? {
+        _ = metricsRevision
+        return usageLogStore.lastAutoCloseAt()
     }
 
     /// Called from interactive notification banner action ("Salir y cerrar pase").
@@ -954,6 +985,67 @@ public final class FrictionRouter {
     }
 
     // MARK: - Private Helpers
+
+    private func resolveCloseTargetKeys(
+        explicitKey: String?,
+        openSessions: [OpenAppSession],
+        at now: Date
+    ) -> [String] {
+        guard !openSessions.isEmpty else { return [] }
+
+        let olderSessions = openSessions.filter { session in
+            guard let startedAt = session.segmentStartedAt else { return false }
+            return now.timeIntervalSince(startedAt) >= Self.fastSwitchGraceSeconds
+        }
+
+        if let explicitKey,
+           let matched = openSessions.first(where: { $0.passKey == explicitKey }),
+           let matchedStart = matched.segmentStartedAt
+        {
+            let isJustOpened = now.timeIntervalSince(matchedStart) < Self.fastSwitchGraceSeconds
+            if isJustOpened, !olderSessions.isEmpty {
+                return olderSessions.map(\.passKey)
+            }
+            return [explicitKey]
+        }
+
+        if openSessions.count > 1, !olderSessions.isEmpty {
+            return olderSessions.map(\.passKey)
+        }
+        return openSessions.map(\.passKey)
+    }
+
+    private func closeSingleAppSession(
+        passKey key: String,
+        displayNameHint: String?,
+        at now: Date
+    ) {
+        overtimeAlerts.cancelOvertimeAlert(passKey: key)
+
+        let hadActivePass = passStore.hasActivePass(for: key, at: now)
+        let hadOpenSegment = usageLogStore.activeSession(for: key)?.segmentStartedAt != nil
+
+        if hadActivePass {
+            passStore.adjustCooldownOnEarlyClose(for: key, at: now)
+        } else if hadOpenSegment {
+            let config = configStore.load()
+            let rule = config.apps.first(where: { $0.passKey == key })?.normalized()
+            if rule?.isEnabled != false {
+                let cooldownMinutes = rule?.cooldownMinutes ?? config.defaults.normalized().cooldownMinutes
+                if cooldownMinutes > 0 {
+                    let displayName = rule?.displayName
+                        ?? displayNameHint.map(AppNameSanitizer.sanitize)
+                        ?? key
+                    passStore.startCooldown(for: displayName, minutes: cooldownMinutes, at: now)
+                    passesRevision += 1
+                }
+            }
+        }
+
+        if usageLogStore.endActiveSessionSegment(passKey: key, at: now) != nil {
+            metricsRevision += 1
+        }
+    }
 
     @discardableResult
     private func syncHapticIntensity(from config: ScreenFrictionConfig? = nil) -> Int {

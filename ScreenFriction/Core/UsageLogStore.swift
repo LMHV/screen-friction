@@ -8,6 +8,30 @@ public final class UsageLogStore: @unchecked Sendable {
     private struct PersistedLog: Codable {
         var events: [UsageEvent]
         var activeSessions: [String: OpenAppSession]
+        var lastAutoCloseAt: Date?
+
+        init(
+            events: [UsageEvent],
+            activeSessions: [String: OpenAppSession],
+            lastAutoCloseAt: Date? = nil
+        ) {
+            self.events = events
+            self.activeSessions = activeSessions
+            self.lastAutoCloseAt = lastAutoCloseAt
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case events
+            case activeSessions
+            case lastAutoCloseAt
+        }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            self.events = try container.decodeIfPresent([UsageEvent].self, forKey: .events) ?? []
+            self.activeSessions = try container.decodeIfPresent([String: OpenAppSession].self, forKey: .activeSessions) ?? [:]
+            self.lastAutoCloseAt = try container.decodeIfPresent(Date.self, forKey: .lastAutoCloseAt)
+        }
     }
 
     private let fileURL: URL
@@ -108,6 +132,27 @@ public final class UsageLogStore: @unchecked Sendable {
         }
     }
 
+    public func openActiveSessions() -> [OpenAppSession] {
+        withLock {
+            loadLocked().activeSessions.values.filter { $0.segmentStartedAt != nil }
+        }
+    }
+
+    public func recordAutoClose(at now: Date? = nil) {
+        let referenceDate = now ?? clock()
+        withLock {
+            var state = loadLocked()
+            state.lastAutoCloseAt = referenceDate
+            saveLocked(state)
+        }
+    }
+
+    public func lastAutoCloseAt() -> Date? {
+        withLock {
+            loadLocked().lastAutoCloseAt
+        }
+    }
+
     public func resumeActiveSessionSegment(passKey: String, at now: Date? = nil) -> OpenAppSession? {
         let key = passKey.lowercased()
         let referenceDate = now ?? clock()
@@ -177,7 +222,8 @@ public final class UsageLogStore: @unchecked Sendable {
         withLock {
             let state = loadLocked()
             let activeKeys = Array(state.activeSessions.keys)
-            saveLocked(PersistedLog(events: [], activeSessions: [:]))
+            // Preserve `lastAutoCloseAt` telemetry so resetting metrics does not clear Shortcuts setup status.
+            saveLocked(PersistedLog(events: [], activeSessions: [:], lastAutoCloseAt: state.lastAutoCloseAt))
             return activeKeys
         }
     }

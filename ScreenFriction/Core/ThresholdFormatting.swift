@@ -63,6 +63,25 @@ public enum ThresholdFormatting {
         return String(format: "%02d:%02d", hour, minute)
     }
 
+    public static func recentTimestamp(
+        _ date: Date,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> String {
+        let time = timeOfDay(date, calendar: calendar)
+        if calendar.isDate(date, inSameDayAs: now) {
+            return "Hoy \(time)"
+        }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
+           calendar.isDate(date, inSameDayAs: yesterday)
+        {
+            return "Ayer \(time)"
+        }
+        let day = calendar.component(.day, from: date)
+        let month = calendar.component(.month, from: date)
+        return String(format: "%02d/%02d %@", day, month, time)
+    }
+
     public static func remainingClock(seconds: Int) -> String {
         let clamped = max(0, seconds)
         let hours = clamped / 3600

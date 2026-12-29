@@ -125,28 +125,27 @@ public struct OpenFrictionScreenIntent: AppIntent {
 public struct EndAppSessionIntent: AppIntent {
     public nonisolated static let title: LocalizedStringResource = "End App Session"
     public nonisolated static let description = IntentDescription(
-        "Cancels pending overtime alerts and records elapsed session duration when leaving a protected app, while keeping any active pass alive."
+        "Cancels pending overtime alerts and records elapsed session duration when leaving a protected app, while keeping any active pass alive. Leave App Name empty to automatically close the active app session."
     )
     public nonisolated static let supportedModes: IntentModes = .background
 
     @Parameter(
         title: "App Name",
-        inputConnectionBehavior: .connectToPreviousIntentResult
+        description: "Optional. Leave empty in 'When [Apps] is Closed' automations so ScreenFriction automatically closes the active session."
     )
     public var appName: String?
 
     public nonisolated static var parameterSummary: some ParameterSummary {
-        Summary("End session for \(\.$appName)")
+        Summary("End active app session") {
+            \.$appName
+        }
     }
 
     public init() {}
 
     @MainActor
     public func perform() async throws -> some IntentResult {
-        guard let targetApp = resolvedIntentAppName(appName) else {
-            return .result()
-        }
-
+        let targetApp = resolvedIntentAppName(appName)
         FrictionRouter.shared.handleAppClosed(appName: targetApp)
         return .result()
     }
