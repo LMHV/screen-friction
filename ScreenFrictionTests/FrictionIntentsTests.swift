@@ -144,6 +144,39 @@ final class FrictionIntentsTests: XCTestCase {
     }
 
     @MainActor
+    func testEndAppSessionIntentWithNilAppNameClosesOpenLiveSession() async throws {
+        let testAppName = "TestCloseNil-\(UUID().uuidString.prefix(8))"
+        let passKey = AppNameSanitizer.passKey(for: testAppName)
+        let now = Date()
+        defer {
+            PassStore.shared.revokePass(for: testAppName)
+            UsageLogStore.shared.clearActiveSession(passKey: passKey)
+        }
+
+        let event = UsageLogStore.shared.record(
+            UsageEvent(
+                timestamp: now,
+                dayKey: UsageLogStore.dayKey(for: now),
+                passKey: passKey,
+                appName: testAppName,
+                kind: .entered,
+                holdSecondsWaited: 5,
+                passMinutesGranted: 5
+            )
+        )
+        PassStore.shared.grantPass(for: testAppName, minutes: 5, at: now)
+        UsageLogStore.shared.startActiveSession(passKey: passKey, eventID: event.id, at: now.addingTimeInterval(-30))
+
+        let intent = EndAppSessionIntent()
+        intent.appName = nil
+        _ = try await intent.perform()
+
+        XCTAssertNil(UsageLogStore.shared.activeSession(for: passKey)?.segmentStartedAt)
+        XCTAssertTrue(PassStore.shared.hasActivePass(for: testAppName))
+        XCTAssertNotNil(FrictionRouter.shared.lastAutoCloseReceivedAt())
+    }
+
+    @MainActor
     func testNilOrEmptyAppNameDoesNotAutoRegisterOrPresentPause() async throws {
         let countBefore = ConfigStore.shared.load().apps.count
         FrictionRouter.shared.handleSceneBackground()

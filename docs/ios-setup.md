@@ -4,7 +4,7 @@ ScreenFriction v2 es una app nativa SwiftUI (`$0/año`, compilada en GitHub Acti
 
 ---
 
-## 1. Instalar `ScreenFriction.ipa` (v2.5.0)
+## 1. Instalar `ScreenFriction.ipa` (v2.8.0)
 
 1. Descargá el artefacto **`ScreenFriction-ipa`** desde GitHub Actions (**Actions → Build iOS IPA → Artifacts**) o por terminal:
    ```bash
@@ -42,16 +42,16 @@ Reemplazá **`Check Friction`** por:
 
 ---
 
-## 3. Opcional: 2do Shortcut al cerrar apps (avisos exactos y tiempo real)
+## 3. Recomendado: 2da automatización al cerrar apps (cancela los avisos `+3/+6/+9` al salir)
 
-Si querés que el aviso local de X minutos **se cancele automáticamente cuando salís antes** y que **Métricas** mida minutos reales de sesión:
+Para que los avisos locales (`+3`, `+6` y `+9 min`) **se cancelen automáticamente apenas salís de la app**, **Métricas** mida minutos reales y el **enfriamiento** cuente desde que salís:
 
-1. Creá un Shortcut con disparador **`When [mismas apps] is [Closed] >`** (`Run Immediately`, `Notify When Run: OFF`).
-2. Agregá:
-   1. **`Get Current App`**
-   2. **`End App Session`** (`App Name`: `Current App`)
+1. Abrí **Atajos (Shortcuts)** → pestaña **Automatización** → **`+`** → **App**.
+2. Seleccioná las **mismas apps protegidas**, destildá **Al abrirse (Is Opened)** y dejá tildado solo **Al cerrarse (Is Closed)**.
+3. Elegí **Ejecutar inmediatamente (Run Immediately)** y dejá **Notificar al ejecutar: OFF**.
+4. Agregá **1 sola acción**: **`End App Session`** (dejá `App Name` vacío; **no** agregues `Get Current App`, porque al cerrarse una app iOS ya no la reporta como app activa y ScreenFriction detecta automáticamente la sesión abierta).
 
-> `End App Session` **mantiene vivo tu pase temporal** (así cambiar a buscar un código 2FA o bloquear la pantalla no quema otro ingreso diario), cancela la notificación pendiente y acumula el tiempo real usado. Si no configurás este 2do Shortcut, todo sigue funcionando normalmente con 1 solo Shortcut.
+> `End App Session` **mantiene vivo tu pase temporal** (así cambiar a buscar un código 2FA o bloquear la pantalla no quema otro ingreso diario), cancela todos los avisos pendientes (`+0/+3/+6/+9 min`) y acumula el tiempo real usado. Apenas salgas una vez de una app protegida, en **Ajustes → Notificaciones locales** vas a ver el tilde verde **Cierre automático activo**.
 
 ---
 

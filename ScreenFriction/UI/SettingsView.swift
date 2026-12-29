@@ -16,6 +16,7 @@ public struct SettingsView: View {
     @State private var previewEpoch = Date()
     @State private var isSettingsVisible = false
     @State private var activeResetAlert: ResetAlert?
+    @State private var foregroundRefreshRevision = 0
 
     private enum ResetAlert: Equatable {
         case confirm
@@ -40,7 +41,10 @@ public struct SettingsView: View {
 
     public var body: some View {
         let _ = router.configRevision
+        let _ = router.metricsRevision
+        let _ = foregroundRefreshRevision
         let config = router.currentConfig()
+        let lastAutoCloseAt = router.lastAutoCloseReceivedAt()
 
         NavigationStack {
             ZStack {
@@ -56,14 +60,16 @@ public struct SettingsView: View {
                             settingsContent(
                                 config: config,
                                 lockState: lockState,
-                                now: context.date
+                                now: context.date,
+                                lastAutoCloseAt: lastAutoCloseAt
                             )
                         }
                     } else {
                         settingsContent(
                             config: config,
                             lockState: .disabled,
-                            now: Date()
+                            now: Date(),
+                            lastAutoCloseAt: lastAutoCloseAt
                         )
                     }
                 }
@@ -81,6 +87,7 @@ public struct SettingsView: View {
             }
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .active {
+                    foregroundRefreshRevision += 1
                     Task {
                         notificationDiagnostics = await router.notificationDiagnostics()
                     }
@@ -134,13 +141,14 @@ public struct SettingsView: View {
     private func settingsContent(
         config: ScreenFrictionConfig,
         lockState: SettingsLockState,
-        now: Date
+        now: Date,
+        lastAutoCloseAt: Date?
     ) -> some View {
         let canModify = lockState.isModificationAllowed
         return VStack(spacing: 26) {
             settingsLockSection(config: config, lockState: lockState, now: now)
             defaultsSection(config: config, canModify: canModify)
-            preferencesSection(config: config)
+            preferencesSection(config: config, lastAutoCloseAt: lastAutoCloseAt, now: now)
             toolsSection(config: config, canModify: canModify)
             versionFooter
         }
@@ -419,7 +427,11 @@ public struct SettingsView: View {
         }
     }
 
-    private func preferencesSection(config: ScreenFrictionConfig) -> some View {
+    private func preferencesSection(
+        config: ScreenFrictionConfig,
+        lastAutoCloseAt: Date?,
+        now: Date
+    ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             ThresholdSectionHeader("Preferencias")
 
@@ -584,6 +596,8 @@ public struct SettingsView: View {
                             }
                         }
                         .tint(ThresholdTheme.accentSage)
+
+                        autoCloseStatusCard(lastAutoCloseAt: lastAutoCloseAt, now: now)
 
                         if !notificationDiagnostics.isOptimalForVisibility {
                             notificationVisibilityGuide
@@ -852,6 +866,74 @@ public struct SettingsView: View {
             } else {
                 ThresholdPill("Activas", tint: ThresholdTheme.accentSage)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func autoCloseStatusCard(lastAutoCloseAt: Date?, now: Date) -> some View {
+        if let lastAutoCloseAt {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(ThresholdTheme.accentSage)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Cierre automático activo")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(ThresholdTheme.inkPrimary)
+                    Text("Último cierre detectado: \(ThresholdFormatting.recentTimestamp(lastAutoCloseAt, now: now)).")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(ThresholdTheme.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(ThresholdTheme.accentSage.opacity(0.09))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(ThresholdTheme.accentSage.opacity(0.25), lineWidth: 1)
+            )
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 7) {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(ThresholdTheme.accentOchre)
+                        .accessibilityHidden(true)
+
+                    Text("Cancelar avisos al salir")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(ThresholdTheme.inkPrimary)
+                }
+
+                Text("Sin cierres detectados todavía. Creá en Atajos: Cuando [tus apps] se cierre → Ejecutar inmediatamente → End App Session (sin Get Current App).")
+                    .font(.system(size: 12))
+                    .foregroundStyle(ThresholdTheme.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Button("Abrir Atajos") {
+                    if let url = URL(string: "shortcuts://") {
+                        openURL(url)
+                    }
+                }
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(ThresholdTheme.accentOchre)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(ThresholdTheme.accentOchre.opacity(0.10))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(ThresholdTheme.accentOchre.opacity(0.28), lineWidth: 1)
+            )
         }
     }
 

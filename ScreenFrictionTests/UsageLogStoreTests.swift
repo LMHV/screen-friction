@@ -155,4 +155,41 @@ final class UsageLogStoreTests: XCTestCase {
         XCTAssertTrue(reloaded.allEvents().isEmpty)
         XCTAssertNil(reloaded.activeSession(for: "binance"))
     }
+
+    func testOpenActiveSessionsAndLastAutoCloseAtPersistAndSurviveResetAll() {
+        let dir = Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let cal = Self.makeCalendar()
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let store = UsageLogStore(directoryURL: dir, clock: { t0 }, calendar: cal)
+
+        XCTAssertNil(store.lastAutoCloseAt())
+        XCTAssertTrue(store.openActiveSessions().isEmpty)
+
+        let e1 = store.record(UsageEvent(
+            timestamp: t0,
+            dayKey: UsageLogStore.dayKey(for: t0, calendar: cal),
+            passKey: "instagram",
+            appName: "Instagram",
+            kind: .entered,
+            holdSecondsWaited: 10,
+            passMinutesGranted: 5
+        ))
+        store.startActiveSession(passKey: "instagram", eventID: e1.id, at: t0)
+        XCTAssertEqual(store.openActiveSessions().map(\.passKey), ["instagram"])
+
+        let closeTime = t0.addingTimeInterval(95)
+        store.recordAutoClose(at: closeTime)
+        _ = store.endActiveSessionSegment(passKey: "instagram", at: closeTime)
+        XCTAssertTrue(store.openActiveSessions().isEmpty)
+        XCTAssertEqual(store.lastAutoCloseAt(), closeTime)
+
+        // Survives reload and resetAll()
+        let reloaded = UsageLogStore(directoryURL: dir, clock: { closeTime }, calendar: cal)
+        XCTAssertEqual(reloaded.lastAutoCloseAt(), closeTime)
+        _ = reloaded.resetAll()
+        XCTAssertEqual(reloaded.lastAutoCloseAt(), closeTime)
+        XCTAssertEqual(UsageLogStore(directoryURL: dir, clock: { closeTime }, calendar: cal).lastAutoCloseAt(), closeTime)
+    }
 }

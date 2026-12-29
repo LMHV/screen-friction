@@ -993,4 +993,76 @@ final class FrictionRouterTests: XCTestCase {
         )
         XCTAssertEqual(freshHaptics.intensityPercentHistory, [35])
     }
+
+    @MainActor
+    func testHandleAppClosedResolvesOpenSessionWhenAppNameIsNilSpringBoardUnrelatedOrFastSwitched() async {
+        let h = Self.makeHarness()
+        defer { h.cleanup() }
+
+        var instagram = AppRule(
+            displayName: "Instagram",
+            isEnabled: true,
+            baseHoldSeconds: 10,
+            passMinutes: 5,
+            cooldownMinutes: 10,
+            overtimeAlertEnabled: true,
+            overtimeAlertMinutes: 5
+        )
+        instagram.dailyEntryLimit = 10
+        XCTAssertTrue(h.router.saveApp(instagram))
+
+        // 1. Enter Instagram, exit with `appName == nil` (1-action Shortcut) -> cancels Instagram alerts, closes segment, records telemetry
+        let d1 = h.router.evaluateAndResolve(appName: "Instagram")
+        _ = h.router.present(decision: d1, isPreview: false)
+        await h.router.handleEnter()
+        h.clock.advance(by: 90)
+
+        h.router.handleAppClosed(appName: nil)
+        XCTAssertTrue(h.alerts.cancelledPassKeys.contains("instagram"))
+        XCTAssertNil(h.usageLogStore.activeSession(for: "instagram")?.segmentStartedAt)
+        XCTAssertEqual(h.usageLogStore.activeSession(for: "instagram")?.accumulatedSeconds, 90)
+        XCTAssertEqual(h.router.lastAutoCloseReceivedAt(), h.clock.now())
+        XCTAssertTrue(h.passStore.hasActivePass(for: "Instagram", at: h.clock.now()))
+
+        // 2. Reopen Instagram silently, exit with legacy `Get Current App` returning "SpringBoard" -> still closes Instagram
+        h.clock.advance(by: 30)
+        await h.router.handleSilentAppOpen(appName: "Instagram")
+        XCTAssertNotNil(h.usageLogStore.activeSession(for: "instagram")?.segmentStartedAt)
+        h.clock.advance(by: 45)
+        let cancelsBeforeSB = h.alerts.cancelledPassKeys.filter { $0 == "instagram" }.count
+
+        h.router.handleAppClosed(appName: "SpringBoard")
+        XCTAssertEqual(h.alerts.cancelledPassKeys.filter { $0 == "instagram" }.count, cancelsBeforeSB + 1)
+        XCTAssertNil(h.usageLogStore.activeSession(for: "instagram")?.segmentStartedAt)
+        XCTAssertEqual(h.usageLogStore.activeSession(for: "instagram")?.accumulatedSeconds, 135)
+
+        // 3. Reopen Instagram silently, switch directly to Binance (already has active pass -> opens 0.2s before Instagram close fires):
+        //    even if legacy `Get Current App` passes "Binance" (or nil), ONLY Instagram closes and Binance stays open!
+        h.clock.advance(by: 10)
+        await h.router.handleSilentAppOpen(appName: "Instagram")
+        h.clock.advance(by: 60)
+
+        let dBin = h.router.evaluateAndResolve(appName: "Binance")
+        _ = h.router.present(decision: dBin, isPreview: false)
+        await h.router.handleEnter()
+        h.clock.advance(by: 0.2)
+
+        let binCancelsBefore = h.alerts.cancelledPassKeys.filter { $0 == "binance" }.count
+        h.router.handleAppClosed(appName: "Binance")
+        XCTAssertNil(h.usageLogStore.activeSession(for: "instagram")?.segmentStartedAt)
+        XCTAssertNotNil(h.usageLogStore.activeSession(for: "binance")?.segmentStartedAt)
+        XCTAssertEqual(h.alerts.cancelledPassKeys.filter { $0 == "binance" }.count, binCancelsBefore)
+
+        // 4. Quick close of single open app (< 2.5s) still closes immediately
+        h.clock.advance(by: 0.5)
+        h.router.handleAppClosed(appName: nil)
+        XCTAssertNil(h.usageLogStore.activeSession(for: "binance")?.segmentStartedAt)
+        XCTAssertEqual(h.alerts.cancelledPassKeys.filter { $0 == "binance" }.count, binCancelsBefore + 1)
+
+        // 5. Lingering snoozed alert with NO open live session: `handleAppClosed(appName: nil)` cancels pending alerts without revoking passes
+        let cancelsBeforeFallback = h.alerts.cancelledPassKeys.filter { $0 == "instagram" }.count
+        h.router.handleAppClosed(appName: nil)
+        XCTAssertEqual(h.alerts.cancelledPassKeys.filter { $0 == "instagram" }.count, cancelsBeforeFallback + 1)
+        XCTAssertTrue(h.passStore.hasActivePass(for: "Instagram", at: h.clock.now()))
+    }
 }

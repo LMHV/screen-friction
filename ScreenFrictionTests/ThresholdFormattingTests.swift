@@ -102,4 +102,17 @@ final class ThresholdFormattingTests: XCTestCase {
         let fallback = AppBuildInfo(version: "", build: " ", commitSHA: "")
         XCTAssertEqual(fallback.displayLabel, "ScreenFriction · v0.0.0 (0)")
     }
+
+    func testRecentTimestampFormatsTodayYesterdayAndOlderDates() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 29, hour: 15, minute: 30))!
+        let earlierToday = cal.date(from: DateComponents(year: 2026, month: 12, day: 29, hour: 9, minute: 5))!
+        let yesterday = cal.date(from: DateComponents(year: 2026, month: 12, day: 28, hour: 22, minute: 14))!
+        let older = cal.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 8, minute: 3))!
+
+        XCTAssertEqual(ThresholdFormatting.recentTimestamp(earlierToday, now: now, calendar: cal), "Hoy 09:05")
+        XCTAssertEqual(ThresholdFormatting.recentTimestamp(yesterday, now: now, calendar: cal), "Ayer 22:14")
+        XCTAssertEqual(ThresholdFormatting.recentTimestamp(older, now: now, calendar: cal), "07/12 08:03")
+    }
 }
