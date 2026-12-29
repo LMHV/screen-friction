@@ -6,6 +6,15 @@ on:
       - main
   pull_request:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "macOS runner label"
+        required: false
+        default: "macos-26-intel"
+        type: choice
+        options:
+          - macos-26-intel
+          - macos-26
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -15,8 +24,8 @@ permissions:
   contents: read
 
 jobs:
-  build-and-test:
-    runs-on: macos-26
+  unit-tests:
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 10
 
     steps:
@@ -27,6 +36,14 @@ jobs:
         run: |
           swift --version
           swift test
+
+  build-ipa:
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Install XcodeGen and generate Xcode project
         run: |
@@ -54,6 +71,7 @@ jobs:
             -derivedDataPath build \
             COMPILER_INDEX_STORE_ENABLE=NO \
             DEBUG_INFORMATION_FORMAT=dwarf \
+            SWIFT_COMPILATION_MODE=singlefile \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
