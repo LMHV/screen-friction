@@ -355,5 +355,18 @@ final class ConfigStoreTests: XCTestCase {
         XCTAssertEqual(reloadedPrefs.breathingStyle, .fibonacci)
         XCTAssertEqual(reloadedPrefs.hapticIntensityPercent, 90)
         XCTAssertFalse(reloadedPrefs.repeatOvertimeAlerts)
+
+        // Decoding out-of-range hapticIntensityPercent JSON clamps cleanly to 0...100
+        let highJSON = """
+        {"schemaVersion": 1, "hapticIntensityPercent": 150}
+        """
+        let highDecoded = try JSONDecoder().decode(ScreenFrictionConfig.self, from: Data(highJSON.utf8))
+        XCTAssertEqual(highDecoded.hapticIntensityPercent, 100)
+
+        let lowJSON = """
+        {"schemaVersion": 1, "hapticIntensityPercent": -5}
+        """
+        let lowDecoded = try JSONDecoder().decode(ScreenFrictionConfig.self, from: Data(lowJSON.utf8))
+        XCTAssertEqual(lowDecoded.hapticIntensityPercent, 0)
     }
 }

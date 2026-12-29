@@ -476,15 +476,15 @@ public struct SettingsView: View {
                         value: Binding(
                             get: { config.hapticIntensityPercent },
                             set: { newVal in
-                                if newVal != config.hapticIntensityPercent {
-                                    router.saveHapticIntensityPercent(newVal)
-                                }
+                                hapticFeedbackToken = UUID()
+                                hapticDiagnosticFeedback = nil
+                                router.saveHapticIntensityPercent(newVal)
                             }
                         ),
                         in: 0...100,
                         step: 5,
                         tint: config.hapticIntensityPercent == 0
-                            ? ThresholdTheme.inkMuted
+                            ? ThresholdTheme.accentOchre
                             : ThresholdTheme.accentSage,
                         onEditingChanged: { editing in
                             if !editing {

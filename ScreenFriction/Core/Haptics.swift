@@ -1054,6 +1054,7 @@ public final class SystemHaptics: HapticsFeedback {
 
     #if canImport(UIKit)
     private func triggerUIKitNotification(_ type: UINotificationFeedbackGenerator.FeedbackType) {
+        guard intensityPercent > 0 else { return }
         let gen = notificationFallback ?? UINotificationFeedbackGenerator()
         notificationFallback = gen
         gen.prepare()

@@ -121,7 +121,7 @@ final class HapticsCurveTests: XCTestCase {
             XCTAssertEqual(point.value, 0.0)
         }
 
-        // 75% matches canonical v2.6 baseline
+        // 75% matches canonical v2.6 baseline (curves + markers)
         let baseCurve = SystemHaptics.scaledIntensityCurve(for: 75)
         for (scaled, canonical) in zip(baseCurve, SystemHaptics.canonicalIntensityCurve) {
             XCTAssertEqual(scaled.value, canonical.value, accuracy: 0.0001)
@@ -130,6 +130,25 @@ final class HapticsCurveTests: XCTestCase {
         for (scaled, canonical) in zip(baseSharpness, SystemHaptics.canonicalSharpnessDeltaCurve) {
             XCTAssertEqual(scaled.value, canonical.value, accuracy: 0.0001)
         }
+        XCTAssertEqual(SystemHaptics.scaledMarkers(for: 75), SystemHaptics.canonicalPhaseMarkers)
+
+        // 100% markers stay within legal [0, 1] bounds and out-of-range percents clamp cleanly
+        let maxMarkers = SystemHaptics.scaledMarkers(for: 100)
+        XCTAssertEqual(maxMarkers.count, SystemHaptics.canonicalPhaseMarkers.count)
+        for marker in maxMarkers {
+            XCTAssertGreaterThanOrEqual(marker.intensity, 0.0)
+            XCTAssertLessThanOrEqual(marker.intensity, 1.0)
+            XCTAssertGreaterThanOrEqual(marker.sharpness, 0.05)
+            XCTAssertLessThanOrEqual(marker.sharpness, 0.95)
+        }
+        XCTAssertEqual(SystemHaptics.scaledIntensity(0.60, percent: -10), 0.0)
+        XCTAssertEqual(
+            SystemHaptics.scaledIntensity(0.60, percent: 150),
+            SystemHaptics.scaledIntensity(0.60, percent: 100),
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(SystemHaptics.scaledEffectiveSharpness(0.80, percent: 100), 0.95, accuracy: 0.0001)
+        XCTAssertEqual(SystemHaptics.scaledEffectiveSharpness(0.18, percent: 5), 0.05, accuracy: 0.0001)
 
         // 100% is strictly stronger than 75% (below saturation) and stays within [0, 1]
         XCTAssertGreaterThan(

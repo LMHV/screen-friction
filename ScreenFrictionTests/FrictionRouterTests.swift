@@ -969,6 +969,7 @@ final class FrictionRouterTests: XCTestCase {
 
         h.router.saveHapticIntensityPercent(0)
         XCTAssertEqual(h.configStore.load().hapticIntensityPercent, 0)
+        XCTAssertEqual(h.haptics.intensityPercentHistory.last, 0)
         XCTAssertEqual(h.haptics.stoppedBreathingCount, stopsBeforeZero + 1)
 
         let mutedSession = h.router.startPreviewPause(for: "Binance")
@@ -976,5 +977,19 @@ final class FrictionRouterTests: XCTestCase {
         h.router.handleBreathingPhaseChanged(sessionID: mutedSession.id, phaseIndex: 0, phase: .inhale)
         XCTAssertEqual(h.haptics.startedBreathingDurations.count, startsBeforeZero)
         XCTAssertTrue(h.haptics.breathingCues.isEmpty)
+
+        // Fresh router created from persisted non-default value (35%) syncs 35% on init
+        h.configStore.updateHapticIntensityPercent(35)
+        let freshHaptics = MockHaptics()
+        _ = FrictionRouter(
+            passStore: h.passStore,
+            configStore: h.configStore,
+            usageLogStore: h.usageLogStore,
+            exitCoordinator: h.exit,
+            haptics: freshHaptics,
+            overtimeAlerts: h.alerts,
+            clock: { h.clock.now() }
+        )
+        XCTAssertEqual(freshHaptics.intensityPercentHistory, [35])
     }
 }

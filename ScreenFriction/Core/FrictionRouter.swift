@@ -298,18 +298,18 @@ public final class FrictionRouter {
         elapsedSeconds: Double = 0
     ) {
         let config = configStore.load()
+        let intensity = syncHapticIntensity(from: config)
         guard let session = activeSession,
               session.id == sessionID,
               !session.isHardBlocked,
               config.guidedBreathingEnabled,
-              config.hapticIntensityPercent > 0
+              intensity > 0
         else {
             return
         }
         guard activeBreathingSessionID != sessionID else { return }
         let clampedElapsed = max(0, elapsedSeconds)
         guard Double(session.holdSeconds) - clampedElapsed > 0.15 else { return }
-        haptics.setIntensityPercent(config.hapticIntensityPercent)
         activeBreathingSessionID = sessionID
         haptics.startBreathingSession(
             durationSeconds: session.holdSeconds,
@@ -333,11 +333,12 @@ public final class FrictionRouter {
         phase: BreathingPhase
     ) {
         let config = configStore.load()
+        let intensity = syncHapticIntensity(from: config)
         guard let session = activeSession,
               session.id == sessionID,
               !session.isHardBlocked,
               config.guidedBreathingEnabled,
-              config.hapticIntensityPercent > 0
+              intensity > 0
         else {
             return
         }
@@ -360,6 +361,7 @@ public final class FrictionRouter {
         }
         readyHapticSessionID = session.id
         activeBreathingSessionID = nil
+        _ = syncHapticIntensity()
         haptics.playReadyTick()
     }
 
@@ -367,6 +369,7 @@ public final class FrictionRouter {
         guard !isActionLocked, let session = activeSession else { return }
         isActionLocked = true
         activeBreathingSessionID = nil
+        _ = syncHapticIntensity()
         haptics.playCancelImpact()
         activeSession = nil
         lastBreathingCueKey = nil
@@ -383,6 +386,7 @@ public final class FrictionRouter {
         }
         isActionLocked = true
         activeBreathingSessionID = nil
+        _ = syncHapticIntensity()
         haptics.playEnterSuccess()
         activeSession = nil
         lastBreathingCueKey = nil
@@ -631,17 +635,18 @@ public final class FrictionRouter {
 
     public func saveHapticIntensityPercent(_ percent: Int) {
         let clamped = ScreenFrictionConfig.clampHapticIntensityPercent(percent)
-        configStore.updateHapticIntensityPercent(clamped)
         haptics.setIntensityPercent(clamped)
         if clamped == 0 {
             activeBreathingSessionID = nil
             haptics.stopBreathingSession()
         }
+        guard configStore.load().hapticIntensityPercent != clamped else { return }
+        configStore.updateHapticIntensityPercent(clamped)
         configRevision += 1
     }
 
     public func playHapticLevelPreview() {
-        haptics.setIntensityPercent(configStore.load().hapticIntensityPercent)
+        _ = syncHapticIntensity()
         haptics.playLevelPreviewPulse()
     }
 
@@ -944,11 +949,22 @@ public final class FrictionRouter {
 
     @discardableResult
     public func runHapticDiagnosticPulse() -> HapticDiagnosticResult {
-        haptics.setIntensityPercent(configStore.load().hapticIntensityPercent)
+        _ = syncHapticIntensity()
         return haptics.runDiagnosticPulse()
     }
 
     // MARK: - Private Helpers
+
+    @discardableResult
+    private func syncHapticIntensity(from config: ScreenFrictionConfig? = nil) -> Int {
+        let percent = (config ?? configStore.load()).hapticIntensityPercent
+        haptics.setIntensityPercent(percent)
+        if percent == 0, activeBreathingSessionID != nil {
+            activeBreathingSessionID = nil
+            haptics.stopBreathingSession()
+        }
+        return percent
+    }
 
     private func stopActiveBreathingIfNeeded() {
         guard activeBreathingSessionID != nil else { return }

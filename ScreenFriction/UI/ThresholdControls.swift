@@ -72,6 +72,8 @@ public struct ThresholdSliderRow: View {
                 }
             )
             .tint(tint)
+            .accessibilityLabel(title)
+            .accessibilityValue(valueText)
         }
         .padding(.vertical, 4)
     }
